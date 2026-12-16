@@ -51,6 +51,8 @@ public partial class BSkyDbContext : DbContext
 
     public virtual DbSet<PostMedium> PostMedia { get; set; }
 
+    public virtual DbSet<ProfileLink> ProfileLinks { get; set; }
+
     public virtual DbSet<Repost> Reposts { get; set; }
 
     public virtual DbSet<User> Users { get; set; }
@@ -797,6 +799,26 @@ public partial class BSkyDbContext : DbContext
                 .HasForeignKey(d => d.UserId)
                 .OnDelete(DeleteBehavior.SetNull)
                 .HasConstraintName("FK_AccessLogUser");
+        });
+
+        modelBuilder.Entity<ProfileLink>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasDefaultValueSql("(newsequentialid())");
+            entity.Property(e => e.Url).HasMaxLength(2048);
+            entity.Property(e => e.Title).HasMaxLength(64);
+            entity.Property(e => e.IconUrl).HasMaxLength(2048);
+            entity.Property(e => e.RecordUri).HasMaxLength(512);
+            entity.Property(e => e.RecordCid).HasMaxLength(128);
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("(getutcdate())");
+
+            entity.HasIndex(e => new { e.UserId, e.SortOrder }, "IX_ProfileLinks_UserId_SortOrder");
+
+            entity.HasOne(d => d.User)
+                .WithMany(p => p.ProfileLinks)
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_ProfileLinkUser");
         });
 
         OnModelCreatingPartial(modelBuilder);

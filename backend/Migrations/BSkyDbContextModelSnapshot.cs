@@ -293,6 +293,27 @@ namespace BSkyClone.Migrations
                     b.ToTable("Hashtags");
                 });
 
+            modelBuilder.Entity("BSkyClone.Models.HiddenRepostAccount", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("TargetUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("(getutcdate())");
+
+                    b.HasKey("UserId", "TargetUserId")
+                        .HasName("PK_HiddenRepostAccounts");
+
+                    b.HasIndex("TargetUserId");
+
+                    b.ToTable("HiddenRepostAccounts");
+                });
+
             modelBuilder.Entity("BSkyClone.Models.Interest", b =>
                 {
                     b.Property<int>("Id")
@@ -1008,6 +1029,52 @@ namespace BSkyClone.Migrations
                     b.HasIndex("PostId");
 
                     b.ToTable("PostMedia");
+                });
+
+            modelBuilder.Entity("BSkyClone.Models.ProfileLink", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValueSql("(newsequentialid())");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("(getutcdate())");
+
+                    b.Property<string>("IconUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<string>("RecordCid")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<string>("RecordUri")
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Title")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex(new[] { "UserId", "SortOrder" }, "IX_ProfileLinks_UserId_SortOrder");
+
+                    b.ToTable("ProfileLinks");
                 });
 
             modelBuilder.Entity("BSkyClone.Models.RepoBlock", b =>
@@ -1861,6 +1928,25 @@ namespace BSkyClone.Migrations
                     b.Navigation("Creator");
                 });
 
+            modelBuilder.Entity("BSkyClone.Models.HiddenRepostAccount", b =>
+                {
+                    b.HasOne("BSkyClone.Models.User", "TargetUser")
+                        .WithMany()
+                        .HasForeignKey("TargetUserId")
+                        .IsRequired()
+                        .HasConstraintName("FK_HiddenRepostTargetUser");
+
+                    b.HasOne("BSkyClone.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .IsRequired()
+                        .HasConstraintName("FK_HiddenRepostOwner");
+
+                    b.Navigation("TargetUser");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("BSkyClone.Models.Like", b =>
                 {
                     b.HasOne("BSkyClone.Models.Post", "Post")
@@ -2104,6 +2190,18 @@ namespace BSkyClone.Migrations
                         .HasConstraintName("FK_MediaPost");
 
                     b.Navigation("Post");
+                });
+
+            modelBuilder.Entity("BSkyClone.Models.ProfileLink", b =>
+                {
+                    b.HasOne("BSkyClone.Models.User", "User")
+                        .WithMany("ProfileLinks")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_ProfileLinkUser");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("BSkyClone.Models.Report", b =>
@@ -2362,6 +2460,8 @@ namespace BSkyClone.Migrations
                     b.Navigation("NotificationSenders");
 
                     b.Navigation("Posts");
+
+                    b.Navigation("ProfileLinks");
 
                     b.Navigation("Reposts");
 

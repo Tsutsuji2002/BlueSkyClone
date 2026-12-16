@@ -473,6 +473,7 @@ public class AuthService : IAuthService
     {
         var user = await _unitOfWork.Users.Query()
             .Include(u => u.UserSetting)
+            .Include(u => u.ProfileLinks)
             .AsNoTracking()
             .FirstOrDefaultAsync(u => u.Id == userId, ct);
         if (user == null) return null;
@@ -632,7 +633,10 @@ public class AuthService : IAuthService
             user.Did,
             null, // FollowingReference
             user.EmailConfirmed
-        );
+        )
+        {
+            ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
+        };
 
         var settingsDto = user.UserSetting != null ? new UserSettingDto(
             user.UserSetting.AdultContentFilter,

@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import Avatar from '../components/common/Avatar';
 import Button from '../components/common/Button';
 import Dropdown, { DropdownItem } from '../components/common/Dropdown';
-import { FiArrowLeft, FiMoreHorizontal, FiEdit3, FiLink, FiSearch, FiBellOff, FiUserX, FiMail, FiImage, FiList, FiRss, FiAlertTriangle, FiLock, FiStar, FiEyeOff, FiEye } from 'react-icons/fi';
+import { FiArrowLeft, FiMoreHorizontal, FiEdit3, FiLink, FiExternalLink, FiHeart, FiSearch, FiBellOff, FiUserX, FiMail, FiImage, FiList, FiRss, FiAlertTriangle, FiLock, FiStar, FiEyeOff, FiEye } from 'react-icons/fi';
 import { BsPatchCheckFill } from 'react-icons/bs';
 import ListAvatar from '../components/common/ListAvatar';
 import { showToast } from '../redux/slices/toastSlice';
@@ -31,6 +31,7 @@ import { PROFILE_TABS, COVER_PLACEHOLDER } from '../constants';
 import { cn } from '../utils/classNames';
 import { formatCount } from '../utils/formatNumber';
 import RichText from '../components/common/RichText';
+import { getCreatorSupportPlatform, getProfileLinkLabel, normalizeSafeHttpUrl } from '../utils/profileLinks';
 
 import { ListDto } from '../types';
 
@@ -221,6 +222,7 @@ const ProfilePage: React.FC = () => {
             coverImage: currentUser.coverImage,
             displayName: currentUser.displayName,
             bio: currentUser.bio,
+            profileLinks: currentUser.profileLinks !== undefined ? currentUser.profileLinks : profileUser.profileLinks,
         };
     }, [profileUser, currentUser, isOwnProfile]);
 
@@ -668,6 +670,48 @@ const ProfilePage: React.FC = () => {
                             {displayProfile?.bio && (
                                 <div className="mb-3 text-gray-900 dark:text-dark-text text-[15px] leading-normal">
                                     <RichText content={displayProfile.bio} className="whitespace-pre-wrap break-words" />
+                                </div>
+                            )}
+
+                            {/* Profile Links Section */}
+                            {displayProfile?.profileLinks && displayProfile.profileLinks.length > 0 && (
+                                <div className="flex flex-wrap gap-2 mb-3">
+                                    {displayProfile.profileLinks.map((link, index) => {
+                                        const safeHref = normalizeSafeHttpUrl(link.url);
+                                        if (!safeHref) return null;
+                                        const supportPlatform = getCreatorSupportPlatform(safeHref);
+                                        const label = getProfileLinkLabel(link);
+
+                                        return (
+                                            <a
+                                                key={`${safeHref}-${index}`}
+                                                href={safeHref}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                title={safeHref}
+                                                className={cn(
+                                                    "inline-flex items-center gap-1.5 max-w-full rounded-full px-3 py-1.5 text-[13px] font-semibold transition-colors",
+                                                    supportPlatform
+                                                        ? "bg-[#16a34a] hover:bg-[#15803d] text-white shadow-xs"
+                                                        : "bg-[#eff2f6] dark:bg-dark-surface hover:bg-[#e4e7eb] dark:hover:bg-dark-hover text-[#405168] dark:text-dark-text"
+                                                )}
+                                            >
+                                                {supportPlatform ? (
+                                                    <FiHeart size={13} className="flex-shrink-0" />
+                                                ) : link.iconUrl ? (
+                                                    <img
+                                                        src={link.iconUrl}
+                                                        alt=""
+                                                        className="w-3.5 h-3.5 rounded-sm flex-shrink-0 object-cover"
+                                                    />
+                                                ) : (
+                                                    <FiLink size={13} className="flex-shrink-0" />
+                                                )}
+                                                <span className="truncate max-w-[220px]">{label}</span>
+                                                <FiExternalLink size={12} className="flex-shrink-0 opacity-75" />
+                                            </a>
+                                        );
+                                    })}
                                 </div>
                             )}
                         </>

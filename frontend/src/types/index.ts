@@ -1,6 +1,14 @@
 import React from 'react';
 
 // User types
+export interface ProfileLink {
+    url: string;
+    title?: string;
+    iconUrl?: string;
+    uri?: string;
+    cid?: string;
+}
+
 export interface User {
     id: string;
     username: string;
@@ -55,6 +63,7 @@ export interface User {
     };
     labels?: string[];
     pinnedPost?: Post;
+    profileLinks?: ProfileLink[];
 }
 
 export interface UserListCacheEntry {

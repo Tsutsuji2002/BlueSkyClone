@@ -54,7 +54,10 @@ public class UserController : ControllerBase
                 null,
                 user.IsVerified,
                 user.Did
-            );
+            )
+            {
+                ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
+            };
 
             return Ok(userDto);
         }
@@ -100,7 +103,10 @@ public class UserController : ControllerBase
                 null,
                 user.IsVerified,
                 user.Did
-            );
+            )
+            {
+                ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
+            };
 
             return Ok(userDto);
         }
@@ -226,7 +232,10 @@ public class UserController : ControllerBase
                     null,
                     user.IsVerified,
                     user.Did
-                );
+                )
+                {
+                    ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
+                };
                 return Ok(userDto);
             }
         }

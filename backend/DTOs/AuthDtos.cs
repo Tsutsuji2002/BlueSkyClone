@@ -30,6 +30,14 @@ public record SwitchRequest(
     [Required] string RefreshToken
 );
 
+public record ProfileLinkDto(
+    string Url,
+    string? Title = null,
+    string? IconUrl = null,
+    string? Uri = null,
+    string? Cid = null
+);
+
 public record UserDto(
     Guid Id,
     string Username,
@@ -82,6 +90,18 @@ public record UserDto(
 
     [JsonPropertyName("pinnedPost")]
     public PostDto? PinnedPost { get; set; }
+
+    [JsonPropertyName("profileLinks")]
+    public List<ProfileLinkDto>? ProfileLinks { get; init; }
+
+    public static List<ProfileLinkDto> MapProfileLinks(IEnumerable<BSkyClone.Models.ProfileLink>? links)
+    {
+        if (links == null) return new List<ProfileLinkDto>();
+        return links
+            .OrderBy(l => l.SortOrder)
+            .Select(l => new ProfileLinkDto(l.Url, l.Title, l.IconUrl, l.RecordUri, l.RecordCid))
+            .ToList();
+    }
 }
 
 public record MutedByListDto(Guid Id, string Name, string? Purpose);

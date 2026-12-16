@@ -246,7 +246,8 @@ public class ProfileController : ControllerBase
             BlockingReference = block?.Uri,
             MutedBy = mutedBy,
             MuteInfo = muteInfo,
-            PinnedPost = pinnedPostDto
+            PinnedPost = pinnedPostDto,
+            ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
         };
 
         return Ok(new { 
@@ -429,7 +430,8 @@ public class ProfileController : ControllerBase
             BlockingReference = block?.Uri,
             MutedBy = mutedById,
             MuteInfo = muteInfo,
-            PinnedPost = pinnedPostDto
+            PinnedPost = pinnedPostDto,
+            ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
         };
 
         return Ok(new { 

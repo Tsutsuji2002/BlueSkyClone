@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { FiX, FiCamera } from 'react-icons/fi';
+import { FiX, FiCamera, FiLink, FiPlus, FiTrash2, FiChevronUp, FiChevronDown } from 'react-icons/fi';
 import { useAppSelector } from '../hooks/useAppSelector';
 import { useAppDispatch } from '../hooks/useAppDispatch';
 import { closeEditProfile } from '../redux/slices/modalsSlice';
@@ -16,6 +16,8 @@ import { API_BASE_URL, AVATAR_PLACEHOLDER, COVER_PLACEHOLDER } from '../constant
 import { RootState } from '../redux/store';
 import { readFileAsDataUrl } from '../utils/imageCrop';
 import { AccountManager } from '../utils/accountManager';
+import { ProfileLink } from '../types';
+import { MAX_PROFILE_LINKS, MAX_PROFILE_LINK_TITLE_LENGTH, normalizeSafeHttpUrl } from '../utils/profileLinks';
 
 type CropTarget = 'cover' | 'avatar';
 
@@ -35,6 +37,7 @@ const EditProfileModal: React.FC = () => {
 
     const [displayName, setDisplayName] = useState('');
     const [description, setDescription] = useState('');
+    const [profileLinks, setProfileLinks] = useState<ProfileLink[]>([]);
     const [coverImage, setCoverImage] = useState('');
     const [avatarImage, setAvatarImage] = useState('');
     const [coverFile, setCoverFile] = useState<File | null>(null);
@@ -48,6 +51,15 @@ const EditProfileModal: React.FC = () => {
         if (editProfile && currentUser) {
             setDisplayName(currentUser.displayName || '');
             setDescription(currentUser.bio || '');
+            setProfileLinks(
+                Array.isArray(currentUser.profileLinks)
+                    ? currentUser.profileLinks.map((link) => ({
+                          url: link.url || '',
+                          title: link.title || '',
+                          iconUrl: link.iconUrl,
+                      }))
+                    : []
+            );
             setAvatarImage(currentUser.avatarUrl || currentUser.avatar || '');
             setCoverImage(currentUser.coverImage || '');
             setRemoveCover(false);
@@ -144,10 +156,62 @@ const EditProfileModal: React.FC = () => {
         setPendingCrop(null);
     }, [editProfile]);
 
+    const handleAddLink = () => {
+        if (profileLinks.length >= MAX_PROFILE_LINKS) return;
+        setProfileLinks((prev) => [...prev, { url: '', title: '' }]);
+    };
+
+    const handleUpdateLink = (index: number, field: 'url' | 'title', value: string) => {
+        setProfileLinks((prev) =>
+            prev.map((item, i) => (i === index ? { ...item, [field]: value } : item))
+        );
+    };
+
+    const handleRemoveLink = (index: number) => {
+        setProfileLinks((prev) => prev.filter((_, i) => i !== index));
+    };
+
+    const handleMoveLink = (index: number, direction: -1 | 1) => {
+        const targetIndex = index + direction;
+        if (targetIndex < 0 || targetIndex >= profileLinks.length) return;
+        setProfileLinks((prev) => {
+            const next = [...prev];
+            const [moved] = next.splice(index, 1);
+            next.splice(targetIndex, 0, moved);
+            return next;
+        });
+    };
+
     const handleSave = async () => {
+        const cleanedLinks: ProfileLink[] = [];
+        for (const item of profileLinks) {
+            const rawUrl = item.url.trim();
+            const rawTitle = item.title?.trim() || '';
+            // Skip completely blank placeholder rows
+            if (!rawUrl && !rawTitle) {
+                continue;
+            }
+            const safeUrl = normalizeSafeHttpUrl(rawUrl);
+            if (!safeUrl) {
+                dispatch(
+                    showToast({
+                        message: t('profile.invalid_link_url', 'Please enter a valid http:// or https:// URL for each link.'),
+                        type: 'error',
+                    })
+                );
+                return;
+            }
+            cleanedLinks.push({
+                url: safeUrl,
+                title: rawTitle ? rawTitle.slice(0, MAX_PROFILE_LINK_TITLE_LENGTH) : undefined,
+                iconUrl: item.iconUrl,
+            });
+        }
+
         const formData = new FormData();
         formData.append('DisplayName', displayName);
         formData.append('Bio', description);
+        formData.append('ProfileLinksJson', JSON.stringify(cleanedLinks));
 
         if (avatarFile) {
             formData.append('Avatar', avatarFile);
@@ -187,6 +251,7 @@ const EditProfileModal: React.FC = () => {
                 avatarUrl: fullAvatarUrl,
                 avatar: fullAvatarUrl,
                 coverImage: fullCoverUrl,
+                profileLinks: updatedUser.profileLinks ?? cleanedLinks,
             }));
             
             console.log('Profile updated locally in userSlice');
@@ -355,6 +420,98 @@ const EditProfileModal: React.FC = () => {
                                 className="w-full px-3 py-2.5 bg-gray-50 dark:bg-dark-surface rounded-lg border border-gray-200 dark:border-dark-border focus:border-primary-500 focus:ring-1 focus:ring-primary-500 outline-none text-gray-900 dark:text-dark-text text-[15px] transition-all min-h-[120px] resize-none"
                                 placeholder={t('profile.description')}
                             />
+                        </div>
+
+                        <div>
+                            <div className="flex items-center justify-between mb-[6px]">
+                                <label className="flex items-center gap-1.5 text-[13px] font-bold text-gray-500 dark:text-dark-text-secondary">
+                                    <FiLink size={14} />
+                                    {t('profile.links_title', 'Links')}
+                                </label>
+                                <span className="text-[12px] text-gray-400 dark:text-dark-text-secondary">
+                                    {profileLinks.length} / {MAX_PROFILE_LINKS}
+                                </span>
+                            </div>
+                            <p className="text-[12px] text-gray-500 dark:text-dark-text-secondary mb-3">
+                                {t('profile.links_hint', {
+                                    max: MAX_PROFILE_LINKS,
+                                    defaultValue: `Add up to ${MAX_PROFILE_LINKS} links to websites, newsletters, Patreon, or Ko-fi.`,
+                                })}
+                            </p>
+
+                            <div className="space-y-2.5">
+                                {profileLinks.map((link, index) => (
+                                    <div
+                                        key={index}
+                                        className="p-3 rounded-xl bg-gray-50 dark:bg-dark-surface border border-gray-200 dark:border-dark-border space-y-2"
+                                    >
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-[12px] font-semibold text-gray-500 dark:text-dark-text-secondary">
+                                                #{index + 1}
+                                            </span>
+                                            <div className="flex items-center gap-1">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleMoveLink(index, -1)}
+                                                    disabled={index === 0}
+                                                    title={t('profile.move_link_up', 'Move link up')}
+                                                    className="p-1 rounded-md text-gray-500 hover:text-gray-800 dark:text-dark-text-secondary dark:hover:text-dark-text disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                                                >
+                                                    <FiChevronUp size={15} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleMoveLink(index, 1)}
+                                                    disabled={index === profileLinks.length - 1}
+                                                    title={t('profile.move_link_down', 'Move link down')}
+                                                    className="p-1 rounded-md text-gray-500 hover:text-gray-800 dark:text-dark-text-secondary dark:hover:text-dark-text disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                                                >
+                                                    <FiChevronDown size={15} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleRemoveLink(index)}
+                                                    title={t('profile.remove_link', 'Remove link')}
+                                                    className="p-1 rounded-md text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 cursor-pointer"
+                                                >
+                                                    <FiTrash2 size={15} />
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <input
+                                            type="url"
+                                            value={link.url}
+                                            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                                                handleUpdateLink(index, 'url', e.target.value)
+                                            }
+                                            placeholder={t('profile.link_url_placeholder', 'https://example.com')}
+                                            className="w-full px-3 py-2 bg-white dark:bg-dark-bg rounded-lg border border-gray-200 dark:border-dark-border focus:border-primary-500 focus:ring-1 focus:ring-primary-500 outline-none text-gray-900 dark:text-dark-text text-[14px]"
+                                        />
+                                        <input
+                                            type="text"
+                                            maxLength={MAX_PROFILE_LINK_TITLE_LENGTH}
+                                            value={link.title || ''}
+                                            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                                                handleUpdateLink(index, 'title', e.target.value)
+                                            }
+                                            placeholder={t('profile.link_title_placeholder', 'Title (optional)')}
+                                            className="w-full px-3 py-2 bg-white dark:bg-dark-bg rounded-lg border border-gray-200 dark:border-dark-border focus:border-primary-500 focus:ring-1 focus:ring-primary-500 outline-none text-gray-900 dark:text-dark-text text-[14px]"
+                                        />
+                                    </div>
+                                ))}
+                            </div>
+
+                            {profileLinks.length < MAX_PROFILE_LINKS && (
+                                <button
+                                    type="button"
+                                    onClick={handleAddLink}
+                                    className="mt-2.5 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-semibold bg-[#eff2f6] dark:bg-dark-surface hover:bg-[#e4e7eb] dark:hover:bg-dark-hover text-[#405168] dark:text-dark-text transition-colors cursor-pointer"
+                                >
+                                    <FiPlus size={15} />
+                                    {t('profile.add_link', 'Add link')}
+                                </button>
+                            )}
                         </div>
                     </div>
                 </div>

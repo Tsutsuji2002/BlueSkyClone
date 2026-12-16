@@ -14,6 +14,7 @@ public class UserRepository : Repository<User>, IUserRepository
         var normalizedDids = dids.Select(d => d.ToLowerInvariant()).Distinct().ToList();
         return await _dbSet
             .Include(u => u.UserSetting)
+            .Include(u => u.ProfileLinks)
             .Where(u => !string.IsNullOrEmpty(u.Did) && normalizedDids.Contains(u.Did))
             .ToListAsync();
     }
@@ -22,6 +23,7 @@ public class UserRepository : Repository<User>, IUserRepository
     {
         return await _dbSet
             .Include(u => u.UserSetting)
+            .Include(u => u.ProfileLinks)
             .FirstOrDefaultAsync(u => EF.Functions.Collate(u.Email, "SQL_Latin1_General_CP1_CS_AS") == email);
     }
 
@@ -31,6 +33,7 @@ public class UserRepository : Repository<User>, IUserRepository
         var normalized = handle.ToLowerInvariant();
         return await _dbSet
             .Include(u => u.UserSetting)
+            .Include(u => u.ProfileLinks)
             .FirstOrDefaultAsync(u => u.Handle.ToLower() == normalized || u.Username.ToLower() == normalized);
     }
 
@@ -38,6 +41,7 @@ public class UserRepository : Repository<User>, IUserRepository
     {
         return await _dbSet
             .Include(u => u.UserSetting)
+            .Include(u => u.ProfileLinks)
             .FirstOrDefaultAsync(u => u.Username == username);
     }
 
@@ -47,6 +51,7 @@ public class UserRepository : Repository<User>, IUserRepository
         var normalized = did.ToLowerInvariant();
         return await _dbSet
             .Include(u => u.UserSetting)
+            .Include(u => u.ProfileLinks)
             .FirstOrDefaultAsync(u => u.Did.ToLower() == normalized);
     }
 
@@ -54,6 +59,7 @@ public class UserRepository : Repository<User>, IUserRepository
     {
         return await _dbSet
             .Include(u => u.UserSetting)
+            .Include(u => u.ProfileLinks)
             .FirstOrDefaultAsync(u => u.Id == id);
     }
 }

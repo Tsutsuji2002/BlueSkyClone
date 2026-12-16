@@ -98,6 +98,8 @@ public partial class User
 
     public virtual ICollection<Post> Posts { get; set; } = new List<Post>();
 
+    public virtual ICollection<ProfileLink> ProfileLinks { get; set; } = new List<ProfileLink>();
+
     public virtual ICollection<Repost> Reposts { get; set; } = new List<Repost>();
 
     public virtual ICollection<UserFeedSubscription> UserFeedSubscriptions { get; set; } = new List<UserFeedSubscription>();

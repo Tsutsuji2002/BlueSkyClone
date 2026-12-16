@@ -666,6 +666,35 @@ END
             logger.LogError(ex, "Failed to verify AccessLogs schema.");
         }
 
+        // Dedicated ProfileLinks schema creation
+        try
+        {
+            context.Database.ExecuteSqlRaw(@"
+IF OBJECT_ID('ProfileLinks', 'U') IS NULL
+BEGIN
+    CREATE TABLE [ProfileLinks] (
+        [Id] uniqueidentifier NOT NULL DEFAULT NEWSEQUENTIALID(),
+        [UserId] uniqueidentifier NOT NULL,
+        [Url] nvarchar(2048) NOT NULL,
+        [Title] nvarchar(64) NULL,
+        [IconUrl] nvarchar(2048) NULL,
+        [SortOrder] int NOT NULL DEFAULT 0,
+        [RecordUri] nvarchar(512) NULL,
+        [RecordCid] nvarchar(128) NULL,
+        [CreatedAt] datetime2 NOT NULL DEFAULT GETUTCDATE(),
+        CONSTRAINT [PK_ProfileLinks] PRIMARY KEY ([Id]),
+        CONSTRAINT [FK_ProfileLinkUser] FOREIGN KEY ([UserId]) REFERENCES [Users]([Id]) ON DELETE CASCADE
+    );
+    CREATE INDEX [IX_ProfileLinks_UserId_SortOrder] ON [ProfileLinks] ([UserId], [SortOrder]);
+END
+");
+            logger.LogInformation("Verified ProfileLinks schema.");
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to verify ProfileLinks schema.");
+        }
+
 
         // --- SEED AI FEEDS AND INTERESTS ---
         try

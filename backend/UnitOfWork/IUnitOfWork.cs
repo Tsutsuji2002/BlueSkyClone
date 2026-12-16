@@ -29,6 +29,7 @@ public interface IUnitOfWork : IDisposable
     IRepository<MutedWord> MutedWords { get; }
     IRepository<UserSetting> UserSettings { get; }
     IRepository<PostMedium> PostMedia { get; }
+    IRepository<ProfileLink> ProfileLinks { get; }
     IRepository<Report> Reports { get; }
     IRepository<Label> Labels { get; }
     IRepository<HiddenRepostAccount> HiddenRepostAccounts { get; }
