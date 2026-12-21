@@ -70,3 +70,20 @@ export const getProfileLinkLabel = (link: ProfileLink): string => {
         return link.url;
     }
 };
+
+/**
+ * Returns the clean destination domain (e.g. "bskyclone.site") for the hover preview tooltip.
+ */
+export const getProfileLinkPreviewDomain = (rawUrl?: string | null): string => {
+    const safeUrl = normalizeSafeHttpUrl(rawUrl);
+    if (!safeUrl) {
+        return rawUrl?.trim() || '';
+    }
+
+    try {
+        const parsed = new URL(safeUrl);
+        return parsed.hostname.replace(/^www\./i, '');
+    } catch {
+        return safeUrl;
+    }
+};

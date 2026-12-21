@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import Avatar from '../components/common/Avatar';
 import Button from '../components/common/Button';
 import Dropdown, { DropdownItem } from '../components/common/Dropdown';
-import { FiArrowLeft, FiMoreHorizontal, FiEdit3, FiLink, FiExternalLink, FiHeart, FiSearch, FiBellOff, FiUserX, FiMail, FiImage, FiList, FiRss, FiAlertTriangle, FiLock, FiStar, FiEyeOff, FiEye } from 'react-icons/fi';
+import { FiArrowLeft, FiMoreHorizontal, FiEdit3, FiLink, FiHeart, FiSearch, FiBellOff, FiUserX, FiMail, FiImage, FiList, FiRss, FiAlertTriangle, FiLock, FiStar, FiEyeOff, FiEye } from 'react-icons/fi';
 import { BsPatchCheckFill } from 'react-icons/bs';
 import ListAvatar from '../components/common/ListAvatar';
 import { showToast } from '../redux/slices/toastSlice';
@@ -31,7 +31,7 @@ import { PROFILE_TABS, COVER_PLACEHOLDER } from '../constants';
 import { cn } from '../utils/classNames';
 import { formatCount } from '../utils/formatNumber';
 import RichText from '../components/common/RichText';
-import { getCreatorSupportPlatform, getProfileLinkLabel, normalizeSafeHttpUrl } from '../utils/profileLinks';
+import { getCreatorSupportPlatform, getProfileLinkLabel, getProfileLinkPreviewDomain, normalizeSafeHttpUrl } from '../utils/profileLinks';
 
 import { ListDto } from '../types';
 
@@ -564,7 +564,7 @@ const ProfilePage: React.FC = () => {
                 </div>
 
                 {/* Profile Info & Actions Section */}
-                <div className="w-full p-[12px_16px_8px] overflow-hidden">
+                <div className="w-full p-[12px_16px_8px] overflow-visible">
                     {/* Actions Row (Right Aligned) */}
                     <div className="w-full pl-[108px] flex flex-nowrap items-center justify-end gap-1.5 pb-2 min-h-[42px]">
                         {isOwnProfile ? (
@@ -675,41 +675,88 @@ const ProfilePage: React.FC = () => {
 
                             {/* Profile Links Section */}
                             {displayProfile?.profileLinks && displayProfile.profileLinks.length > 0 && (
-                                <div className="flex flex-wrap gap-2 mb-3">
+                                <div className="flex flex-wrap gap-1.5 mb-3">
                                     {displayProfile.profileLinks.map((link, index) => {
                                         const safeHref = normalizeSafeHttpUrl(link.url);
                                         if (!safeHref) return null;
                                         const supportPlatform = getCreatorSupportPlatform(safeHref);
                                         const label = getProfileLinkLabel(link);
+                                        const previewDomain = getProfileLinkPreviewDomain(safeHref);
 
                                         return (
-                                            <a
-                                                key={`${safeHref}-${index}`}
-                                                href={safeHref}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                title={safeHref}
-                                                className={cn(
-                                                    "inline-flex items-center gap-1.5 max-w-full rounded-full px-3 py-1.5 text-[13px] font-semibold transition-colors",
-                                                    supportPlatform
-                                                        ? "bg-[#16a34a] hover:bg-[#15803d] text-white shadow-xs"
-                                                        : "bg-[#eff2f6] dark:bg-dark-surface hover:bg-[#e4e7eb] dark:hover:bg-dark-hover text-[#405168] dark:text-dark-text"
-                                                )}
-                                            >
-                                                {supportPlatform ? (
-                                                    <FiHeart size={13} className="flex-shrink-0" />
-                                                ) : link.iconUrl ? (
-                                                    <img
-                                                        src={link.iconUrl}
-                                                        alt=""
-                                                        className="w-3.5 h-3.5 rounded-sm flex-shrink-0 object-cover"
-                                                    />
-                                                ) : (
-                                                    <FiLink size={13} className="flex-shrink-0" />
-                                                )}
-                                                <span className="truncate max-w-[220px]">{label}</span>
-                                                <FiExternalLink size={12} className="flex-shrink-0 opacity-75" />
-                                            </a>
+                                            <div key={`${safeHref}-${index}`} className="relative inline-flex max-w-full group/link">
+                                                {/* Hover / Focus Domain Preview Tooltip */}
+                                                <div
+                                                    role="tooltip"
+                                                    className="pointer-events-none invisible opacity-0 group-hover/link:visible group-hover/link:opacity-100 group-focus-within/link:visible group-focus-within/link:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-40"
+                                                >
+                                                    <div className="relative bg-white dark:bg-dark-surface text-black dark:text-white text-[13.5px] font-medium leading-[18px] px-3 py-2 rounded-xl shadow-[0_4px_16px_rgba(0,0,0,0.14)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.5)] border border-gray-100 dark:border-dark-border whitespace-nowrap max-w-[260px] truncate">
+                                                        {previewDomain}
+                                                    </div>
+                                                    <div className="w-2.5 h-2.5 bg-white dark:bg-dark-surface border-r border-b border-gray-100 dark:border-dark-border rotate-45 mx-auto -mt-[6px]" />
+                                                </div>
+
+                                                <a
+                                                    href={safeHref}
+                                                    target="_blank"
+                                                    rel="me noopener noreferrer"
+                                                    aria-label={`Open ${label}`}
+                                                    data-testid="profileLinkPill"
+                                                    className={cn(
+                                                        "inline-flex flex-row items-center justify-start max-w-full rounded-full px-[10px] py-[6px] gap-[5px] transition-colors cursor-pointer no-underline",
+                                                        supportPlatform
+                                                            ? "bg-[#16a34a] hover:bg-[#15803d] text-white"
+                                                            : "bg-[#eff2f6] dark:bg-dark-surface hover:bg-[#e4e7eb] dark:hover:bg-dark-hover text-black dark:text-white"
+                                                    )}
+                                                >
+                                                    <span className="relative flex items-center justify-center w-[17px] h-[17px] -mx-[2px] flex-shrink-0">
+                                                        {supportPlatform ? (
+                                                            <FiHeart size={15} className="text-white" />
+                                                        ) : link.iconUrl ? (
+                                                            <img
+                                                                src={link.iconUrl}
+                                                                alt=""
+                                                                className="w-4 h-4 rounded-sm object-cover"
+                                                            />
+                                                        ) : (
+                                                            <svg
+                                                                fill="none"
+                                                                viewBox="0 0 24 24"
+                                                                width="16"
+                                                                height="16"
+                                                                className="text-[#405168] dark:text-[#8798B0] pointer-events-none"
+                                                            >
+                                                                <path
+                                                                    fill="currentColor"
+                                                                    fillRule="evenodd"
+                                                                    clipRule="evenodd"
+                                                                    d="M4.062 11h2.961c.103-2.204.545-4.218 1.235-5.77a9 9 0 0 1 .188-.399A8 8 0 0 0 4.062 11ZM12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2Zm0 2c-.227 0-.518.1-.868.432-.354.337-.719.872-1.047 1.61-.561 1.263-.958 2.991-1.06 4.958h5.95c-.102-1.967-.499-3.695-1.06-4.958-.328-.738-.693-1.273-1.047-1.61C12.518 4.099 12.227 4 12 4Zm4.977 7c-.103-2.204-.545-4.218-1.235-5.77a10 10 0 0 0-.188-.399A8 8 0 0 1 19.938 11h-2.961Zm-2.003 2H9.026c.101 1.966.498 3.695 1.06 4.958.327.738.692 1.273 1.046 1.61.35.333.641.432.868.432s.518-.1.868-.432c.354-.337.719-.872 1.047-1.61.561-1.263.958-2.991 1.06-4.958Zm.58 6.169a9 9 0 0 0 .188-.399c.69-1.552 1.132-3.566 1.235-5.77h2.961a8 8 0 0 1-4.384 6.169Zm-7.108 0a10 10 0 0 1-.188-.399c-.69-1.552-1.132-3.566-1.235-5.77H4.062a8 8 0 0 0 4.384 6.169Z"
+                                                                />
+                                                            </svg>
+                                                        )}
+                                                    </span>
+                                                    <span className="truncate min-w-0 max-w-[240px] text-[13.1px] leading-[17px] tracking-[0.25px] font-medium text-center">
+                                                        {label}
+                                                    </span>
+                                                    <svg
+                                                        fill="none"
+                                                        viewBox="0 0 24 24"
+                                                        width="12"
+                                                        height="12"
+                                                        className={cn(
+                                                            "-ml-[4px] flex-shrink-0",
+                                                            supportPlatform ? "text-white" : "text-black dark:text-white"
+                                                        )}
+                                                    >
+                                                        <path
+                                                            fill="currentColor"
+                                                            fillRule="evenodd"
+                                                            clipRule="evenodd"
+                                                            d="M8 6a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v9a1 1 0 1 1-2 0V8.414l-9.793 9.793a1 1 0 0 1-1.414-1.414L15.586 7H9a1 1 0 0 1-1-1Z"
+                                                        />
+                                                    </svg>
+                                                </a>
+                                            </div>
                                         );
                                     })}
                                 </div>
