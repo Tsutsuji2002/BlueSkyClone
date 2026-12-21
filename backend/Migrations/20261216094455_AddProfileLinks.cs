@@ -11,63 +11,46 @@ namespace BSkyClone.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.CreateTable(
-                name: "HiddenRepostAccounts",
-                columns: table => new
-                {
-                    UserId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    TargetUserId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    CreatedAt = table.Column<DateTime>(type: "datetime2", nullable: false, defaultValueSql: "(getutcdate())")
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_HiddenRepostAccounts", x => new { x.UserId, x.TargetUserId });
-                    table.ForeignKey(
-                        name: "FK_HiddenRepostOwner",
-                        column: x => x.UserId,
-                        principalTable: "Users",
-                        principalColumn: "Id");
-                    table.ForeignKey(
-                        name: "FK_HiddenRepostTargetUser",
-                        column: x => x.TargetUserId,
-                        principalTable: "Users",
-                        principalColumn: "Id");
-                });
+            migrationBuilder.Sql(@"
+IF OBJECT_ID(N'[HiddenRepostAccounts]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [HiddenRepostAccounts] (
+        [UserId] uniqueidentifier NOT NULL,
+        [TargetUserId] uniqueidentifier NOT NULL,
+        [CreatedAt] datetime2 NOT NULL DEFAULT (getutcdate()),
+        CONSTRAINT [PK_HiddenRepostAccounts] PRIMARY KEY ([UserId], [TargetUserId]),
+        CONSTRAINT [FK_HiddenRepostOwner] FOREIGN KEY ([UserId]) REFERENCES [Users] ([Id]),
+        CONSTRAINT [FK_HiddenRepostTargetUser] FOREIGN KEY ([TargetUserId]) REFERENCES [Users] ([Id])
+    );
+END
 
-            migrationBuilder.CreateTable(
-                name: "ProfileLinks",
-                columns: table => new
-                {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false, defaultValueSql: "(newsequentialid())"),
-                    UserId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Url = table.Column<string>(type: "nvarchar(2048)", maxLength: 2048, nullable: false),
-                    Title = table.Column<string>(type: "nvarchar(64)", maxLength: 64, nullable: true),
-                    IconUrl = table.Column<string>(type: "nvarchar(2048)", maxLength: 2048, nullable: true),
-                    SortOrder = table.Column<int>(type: "int", nullable: false),
-                    RecordUri = table.Column<string>(type: "nvarchar(512)", maxLength: 512, nullable: true),
-                    RecordCid = table.Column<string>(type: "nvarchar(128)", maxLength: 128, nullable: true),
-                    CreatedAt = table.Column<DateTime>(type: "datetime2", nullable: false, defaultValueSql: "(getutcdate())")
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_ProfileLinks", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_ProfileLinkUser",
-                        column: x => x.UserId,
-                        principalTable: "Users",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
-                });
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_HiddenRepostAccounts_TargetUserId' AND object_id = OBJECT_ID(N'[HiddenRepostAccounts]'))
+BEGIN
+    CREATE INDEX [IX_HiddenRepostAccounts_TargetUserId] ON [HiddenRepostAccounts] ([TargetUserId]);
+END
 
-            migrationBuilder.CreateIndex(
-                name: "IX_HiddenRepostAccounts_TargetUserId",
-                table: "HiddenRepostAccounts",
-                column: "TargetUserId");
+IF OBJECT_ID(N'[ProfileLinks]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [ProfileLinks] (
+        [Id] uniqueidentifier NOT NULL DEFAULT (newsequentialid()),
+        [UserId] uniqueidentifier NOT NULL,
+        [Url] nvarchar(2048) NOT NULL,
+        [Title] nvarchar(64) NULL,
+        [IconUrl] nvarchar(2048) NULL,
+        [SortOrder] int NOT NULL,
+        [RecordUri] nvarchar(512) NULL,
+        [RecordCid] nvarchar(128) NULL,
+        [CreatedAt] datetime2 NOT NULL DEFAULT (getutcdate()),
+        CONSTRAINT [PK_ProfileLinks] PRIMARY KEY ([Id]),
+        CONSTRAINT [FK_ProfileLinkUser] FOREIGN KEY ([UserId]) REFERENCES [Users] ([Id]) ON DELETE CASCADE
+    );
+END
 
-            migrationBuilder.CreateIndex(
-                name: "IX_ProfileLinks_UserId_SortOrder",
-                table: "ProfileLinks",
-                columns: new[] { "UserId", "SortOrder" });
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_ProfileLinks_UserId_SortOrder' AND object_id = OBJECT_ID(N'[ProfileLinks]'))
+BEGIN
+    CREATE INDEX [IX_ProfileLinks_UserId_SortOrder] ON [ProfileLinks] ([UserId], [SortOrder]);
+END
+");
         }
 
         /// <inheritdoc />

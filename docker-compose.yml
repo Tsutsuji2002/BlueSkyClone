@@ -39,9 +39,9 @@ services:
 
   redis:
     image: redis:alpine
-    command: redis-server --save 60 1 --loglevel warning --stop-writes-on-bgsave-error no
+    command: redis-server --save 60 1 --loglevel warning --stop-writes-on-bgsave-error no --rename-command REPLICAOF "" --rename-command SLAVEOF ""
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
       interval: 5s

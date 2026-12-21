@@ -12,6 +12,9 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Http.Features;
 using System.Text;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -260,6 +263,18 @@ else
         options.Configuration = $"{redisConn},abortConnect=false,keepAlive=60";
         options.InstanceName = "BSky_";
     });
+
+    var primaryDistributedCache = builder.Services.LastOrDefault(d => d.ServiceType == typeof(IDistributedCache));
+    if (primaryDistributedCache?.ImplementationType != null)
+    {
+        var primaryType = primaryDistributedCache.ImplementationType;
+        builder.Services.AddSingleton(primaryType);
+        builder.Services.Replace(ServiceDescriptor.Singleton<IDistributedCache>(sp =>
+            new ResilientDistributedCache(
+                (IDistributedCache)sp.GetRequiredService(primaryType),
+                sp.GetRequiredService<IMemoryCache>(),
+                sp.GetRequiredService<ILogger<ResilientDistributedCache>>())));
+    }
 }
 
 // Elasticsearch

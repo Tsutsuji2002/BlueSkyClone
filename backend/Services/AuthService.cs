@@ -231,15 +231,30 @@ public class AuthService : IAuthService
         else
         {
             if (user.IsBanned) throw new UnauthorizedAccessException("Your account has been banned locally.");
+
+            // Ensure no stale stub row holds the incoming handle before updating
+            var conflictingHandleUser = await _unitOfWork.Users.Query()
+                .FirstOrDefaultAsync(u => u.Handle == handle && u.Id != user.Id);
+            if (conflictingHandleUser != null)
+            {
+                conflictingHandleUser.Handle = $"{conflictingHandleUser.Handle}_{Guid.NewGuid():N}_old";
+                _unitOfWork.Users.Update(conflictingHandleUser);
+            }
+
             user.Handle = handle;
             user.BlueskyAccessToken = accessJwt;
             user.BlueskyRefreshToken = refreshJwt;
             user.EmailConfirmed = emailConfirmed;
-            // Sync real email from PDS session (overwrite any fake placeholder)
-            if (!string.IsNullOrEmpty(email) && 
+            // Sync real email from PDS session (overwrite any fake placeholder) if not already held by another row
+            if (!string.IsNullOrEmpty(email) &&
                 (string.IsNullOrEmpty(user.Email) || user.Email.EndsWith("@remote.bsky.social") || user.Email.StartsWith("did:")))
             {
-                user.Email = email;
+                var emailTaken = await _unitOfWork.Users.Query()
+                    .AnyAsync(u => u.Email == email && u.Id != user.Id);
+                if (!emailTaken)
+                {
+                    user.Email = email;
+                }
             }
 
             // Auto-promote handle to admin if configured
