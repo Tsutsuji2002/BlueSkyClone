@@ -280,6 +280,21 @@ public class AuthService : IAuthService
                 if (profileRoot.TryGetProperty("avatar", out var av)) user.AvatarUrl = av.GetString();
                 if (profileRoot.TryGetProperty("description", out var bio)) user.Bio = bio.GetString();
                 if (profileRoot.TryGetProperty("banner", out var banner)) user.CoverImageUrl = banner.GetString();
+
+                var syncedLinks = UserService.ParseProfileLinksFromActorElement(profileRoot, user.Id);
+                var existingLinks = await _unitOfWork.ProfileLinks.Query()
+                    .Where(l => l.UserId == user.Id)
+                    .ToListAsync();
+                foreach (var oldLink in existingLinks)
+                {
+                    _unitOfWork.ProfileLinks.Remove(oldLink);
+                }
+                user.ProfileLinks.Clear();
+                foreach (var link in syncedLinks)
+                {
+                    await _unitOfWork.ProfileLinks.AddAsync(link);
+                    user.ProfileLinks.Add(link);
+                }
             }
         }
         catch (Exception ex)
@@ -304,7 +319,10 @@ public class AuthService : IAuthService
         catch { /* never let logging fail login */ }
 
         // Broadcast Real-time Profile Update (Sync from Bluesky)
-        var userDto = new UserDto(user.Id, user.Username, user.Handle, user.Email, user.DisplayName, user.AvatarUrl, user.CoverImageUrl, user.Bio, user.Location, user.Website, user.DateOfBirth, user.FollowersCount, user.FollowingCount, user.PostsCount, user.Role, null, user.IsVerified, user.Did);
+        var userDto = new UserDto(user.Id, user.Username, user.Handle, user.Email, user.DisplayName, user.AvatarUrl, user.CoverImageUrl, user.Bio, user.Location, user.Website, user.DateOfBirth, user.FollowersCount, user.FollowingCount, user.PostsCount, user.Role, null, user.IsVerified, user.Did)
+        {
+            ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
+        };
         await _postHubContext.Clients.All.SendAsync("UserUpdated", userDto);
 
         var token = GenerateJwtToken(user, request.RememberMe);

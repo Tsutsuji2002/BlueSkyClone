@@ -175,13 +175,19 @@ public class UserService : IUserService
             user.CoverImageUrl = BuildRemoteImageUrl(user.Did, bannerBlob, "banner");
         }
 
+        List<string> staleLinkRecordUris = new();
         if (request.ProfileLinksJson != null)
         {
             var normalizedLinks = ValidateAndNormalizeProfileLinks(request.ProfileLinksJson);
-            await SyncUserProfileLinksAsync(user, normalizedLinks, profileRecord);
+            staleLinkRecordUris = await SyncUserProfileLinksAsync(user, normalizedLinks, profileRecord);
         }
 
         await SaveProfileRecordAsync(user, profileRecord);
+
+        if (staleLinkRecordUris.Count > 0)
+        {
+            await CleanupOldAtProtoLinkRecordsAsync(user, staleLinkRecordUris);
+        }
         
         // CRITICAL: Mark entity as modified to ensure EF tracks the change
         _unitOfWork.Users.Update(user);
@@ -271,7 +277,7 @@ public class UserService : IUserService
         return normalized;
     }
 
-    private async Task SyncUserProfileLinksAsync(
+    private async Task<List<string>> SyncUserProfileLinksAsync(
         User user,
         List<NormalizedProfileLinkInput> normalizedLinks,
         JsonObject profileRecord)
@@ -279,6 +285,12 @@ public class UserService : IUserService
         var existingLinks = await _unitOfWork.ProfileLinks.Query()
             .Where(l => l.UserId == user.Id)
             .ToListAsync();
+
+        var oldRecordUris = existingLinks
+            .Where(l => !string.IsNullOrWhiteSpace(l.RecordUri))
+            .Select(l => l.RecordUri!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
         foreach (var oldLink in existingLinks)
         {
@@ -290,7 +302,7 @@ public class UserService : IUserService
         if (normalizedLinks.Count == 0)
         {
             profileRecord.Remove("links");
-            return;
+            return oldRecordUris;
         }
 
         var isLocalUser = string.IsNullOrEmpty(user.Did) || user.Did.StartsWith("did:local:", StringComparison.OrdinalIgnoreCase);
@@ -298,10 +310,13 @@ public class UserService : IUserService
         if (!isLocalUser)
         {
             remoteToken = await GetOrRefreshBlueskyTokenAsync(user.Id);
+            if (string.IsNullOrWhiteSpace(remoteToken))
+            {
+                throw new Exception("Your Bluesky session expired. Please sign in again before editing your profile.");
+            }
         }
 
         var strongRefs = new JsonArray();
-        var atProtoSyncFailed = false;
 
         for (int i = 0; i < normalizedLinks.Count; i++)
         {
@@ -309,19 +324,18 @@ public class UserService : IUserService
             string? recordUri = null;
             string? recordCid = null;
 
-            if (!atProtoSyncFailed && !string.IsNullOrEmpty(user.Did))
+            if (!string.IsNullOrEmpty(user.Did))
             {
-                (recordUri, recordCid, var syncOk) = await TryCreateAtProtoLinkRecordAsync(user, input, isLocalUser, remoteToken);
+                (recordUri, recordCid, var syncOk, var errorMessage) = await TryCreateAtProtoLinkRecordAsync(user, input, isLocalUser, remoteToken);
                 if (!syncOk)
                 {
-                    // Avoid blocking local save if an older/remote PDS rejects app.bsky.actor.link
-                    atProtoSyncFailed = true;
+                    throw new Exception(errorMessage ?? "Failed to sync profile link to Bluesky.");
                 }
-                else if (!string.IsNullOrEmpty(recordUri) && !string.IsNullOrEmpty(recordCid))
+
+                if (!string.IsNullOrEmpty(recordUri) && !string.IsNullOrEmpty(recordCid))
                 {
                     strongRefs.Add(new JsonObject
                     {
-                        ["$type"] = "com.atproto.repo.strongRef",
                         ["uri"] = recordUri,
                         ["cid"] = recordCid
                     });
@@ -345,13 +359,15 @@ public class UserService : IUserService
             user.ProfileLinks.Add(entity);
         }
 
-        if (!atProtoSyncFailed && strongRefs.Count == normalizedLinks.Count)
+        if (strongRefs.Count == normalizedLinks.Count)
         {
             profileRecord["links"] = strongRefs;
         }
+
+        return oldRecordUris;
     }
 
-    private async Task<(string? Uri, string? Cid, bool Success)> TryCreateAtProtoLinkRecordAsync(
+    private async Task<(string? Uri, string? Cid, bool Success, string? ErrorMessage)> TryCreateAtProtoLinkRecordAsync(
         User user,
         NormalizedProfileLinkInput link,
         bool isLocalUser,
@@ -362,7 +378,8 @@ public class UserService : IUserService
             var recordPayload = new Dictionary<string, object>
             {
                 ["$type"] = "app.bsky.actor.link",
-                ["url"] = link.Url
+                ["url"] = link.Url,
+                ["createdAt"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
             };
             if (!string.IsNullOrEmpty(link.Title))
             {
@@ -373,12 +390,12 @@ public class UserService : IUserService
             {
                 var rkey = ProtocolUtils.GenerateTid();
                 var localCid = await _repoManager.CreateRecordAsync(user.Did!, "app.bsky.actor.link", recordPayload, rkey);
-                return ($"at://{user.Did}/app.bsky.actor.link/{rkey}", localCid, true);
+                return ($"at://{user.Did}/app.bsky.actor.link/{rkey}", localCid, true, null);
             }
 
             if (string.IsNullOrWhiteSpace(remoteToken))
             {
-                return (null, null, false);
+                return (null, null, false, "Your Bluesky session expired. Please sign in again before editing your profile.");
             }
 
             var body = new
@@ -400,18 +417,66 @@ public class UserService : IUserService
             if (!response.Success || string.IsNullOrWhiteSpace(response.Content))
             {
                 _logger.LogWarning("Failed to create remote app.bsky.actor.link record for {Did}: {Content}", user.Did, response.Content);
-                return (null, null, false);
+                return (null, null, false, $"Bluesky profile link sync failed: {response.Content}");
             }
 
             using var doc = JsonDocument.Parse(response.Content);
             var uri = doc.RootElement.TryGetProperty("uri", out var uriProp) ? uriProp.GetString() : null;
             var cid = doc.RootElement.TryGetProperty("cid", out var cidProp) ? cidProp.GetString() : null;
-            return (uri, cid, !string.IsNullOrEmpty(uri) && !string.IsNullOrEmpty(cid));
+            var valid = !string.IsNullOrEmpty(uri) && !string.IsNullOrEmpty(cid);
+            return (uri, cid, valid, valid ? null : "Bluesky returned an invalid link record response.");
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Unable to sync app.bsky.actor.link record for {Did}", user.Did);
-            return (null, null, false);
+            return (null, null, false, $"Unable to sync profile link to Bluesky: {ex.Message}");
+        }
+    }
+
+    private async Task CleanupOldAtProtoLinkRecordsAsync(User user, List<string> oldRecordUris)
+    {
+        if (string.IsNullOrEmpty(user.Did) || oldRecordUris.Count == 0) return;
+
+        var isLocalUser = user.Did.StartsWith("did:local:", StringComparison.OrdinalIgnoreCase);
+        string? remoteToken = isLocalUser ? null : await GetOrRefreshBlueskyTokenAsync(user.Id);
+
+        foreach (var uri in oldRecordUris)
+        {
+            try
+            {
+                // Format: at://<did>/<collection>/<rkey>
+                if (!uri.StartsWith("at://", StringComparison.OrdinalIgnoreCase)) continue;
+                var parts = uri.Substring(5).Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length != 3) continue;
+                var collection = parts[1];
+                var rkey = parts[2];
+
+                if (isLocalUser)
+                {
+                    await _repoManager.DeleteRecordAsync(user.Did, collection, rkey);
+                }
+                else if (!string.IsNullOrWhiteSpace(remoteToken))
+                {
+                    var body = new
+                    {
+                        repo = user.Did,
+                        collection,
+                        rkey
+                    };
+                    await _xrpcProxy.ProxyRequestAsync(
+                        user.Did,
+                        "com.atproto.repo.deleteRecord",
+                        new Dictionary<string, string?>(),
+                        remoteToken,
+                        "POST",
+                        body,
+                        user.Id);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Non-fatal cleanup failure for old profile link record {Uri}", uri);
+            }
         }
     }
 
@@ -885,34 +950,31 @@ public class UserService : IUserService
 
                             await db.SaveChangesAsync();
 
-                            if (root.TryGetProperty("links", out _))
+                            var existingDbLinks = await db.ProfileLinks
+                                .Where(l => l.UserId == user.Id)
+                                .ToListAsync();
+                            if (existingDbLinks.Count > 0)
                             {
-                                var existingDbLinks = await db.ProfileLinks
-                                    .Where(l => l.UserId == user.Id)
-                                    .ToListAsync();
-                                if (existingDbLinks.Count > 0)
-                                {
-                                    db.ProfileLinks.RemoveRange(existingDbLinks);
-                                }
-
-                                foreach (var parsedLink in transientUser.ProfileLinks)
-                                {
-                                    db.ProfileLinks.Add(new ProfileLink
-                                    {
-                                        Id = Guid.NewGuid(),
-                                        UserId = user.Id,
-                                        Url = parsedLink.Url,
-                                        Title = parsedLink.Title,
-                                        IconUrl = parsedLink.IconUrl,
-                                        SortOrder = parsedLink.SortOrder,
-                                        RecordUri = parsedLink.RecordUri,
-                                        RecordCid = parsedLink.RecordCid,
-                                        CreatedAt = DateTime.UtcNow
-                                    });
-                                }
-
-                                await db.SaveChangesAsync();
+                                db.ProfileLinks.RemoveRange(existingDbLinks);
                             }
+
+                            foreach (var parsedLink in transientUser.ProfileLinks)
+                            {
+                                db.ProfileLinks.Add(new ProfileLink
+                                {
+                                    Id = Guid.NewGuid(),
+                                    UserId = user.Id,
+                                    Url = parsedLink.Url,
+                                    Title = parsedLink.Title,
+                                    IconUrl = parsedLink.IconUrl,
+                                    SortOrder = parsedLink.SortOrder,
+                                    RecordUri = parsedLink.RecordUri,
+                                    RecordCid = parsedLink.RecordCid,
+                                    CreatedAt = DateTime.UtcNow
+                                });
+                            }
+
+                            await db.SaveChangesAsync();
 
                             // Sync relationships in background if needed
                             if (viewerId.HasValue && root.TryGetProperty("viewer", out var viewerProp))
@@ -1948,53 +2010,66 @@ public class UserService : IUserService
             Email = $"{did}@remote.bsky.social"
         };
 
-        if (root.TryGetProperty("links", out var linksProp) && linksProp.ValueKind == JsonValueKind.Array)
+        foreach (var parsedLink in ParseProfileLinksFromActorElement(root, deterministicId))
         {
-            var sortOrder = 0;
-            foreach (var linkEl in linksProp.EnumerateArray())
-            {
-                if (sortOrder >= 10) break;
-                var valueEl = linkEl.TryGetProperty("value", out var nestedVal) && nestedVal.ValueKind == JsonValueKind.Object
-                    ? nestedVal
-                    : linkEl;
-
-                var rawUrl = valueEl.TryGetProperty("url", out var urlProp) ? urlProp.GetString() : null;
-                if (string.IsNullOrWhiteSpace(rawUrl) ||
-                    !Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var parsedUrl) ||
-                    (parsedUrl.Scheme != Uri.UriSchemeHttp && parsedUrl.Scheme != Uri.UriSchemeHttps))
-                {
-                    continue;
-                }
-
-                var title = valueEl.TryGetProperty("title", out var titleProp) ? titleProp.GetString()?.Trim() : null;
-                if (title != null && title.Length > 64) title = title.Substring(0, 64);
-
-                string? iconUrl = null;
-                if (valueEl.TryGetProperty("iconUrl", out var iconUrlProp) && iconUrlProp.ValueKind == JsonValueKind.String)
-                {
-                    iconUrl = iconUrlProp.GetString();
-                }
-                else if (valueEl.TryGetProperty("icon", out var iconProp) && iconProp.ValueKind == JsonValueKind.String)
-                {
-                    iconUrl = iconProp.GetString();
-                }
-
-                user.ProfileLinks.Add(new ProfileLink
-                {
-                    Id = Guid.NewGuid(),
-                    UserId = deterministicId,
-                    Url = parsedUrl.AbsoluteUri,
-                    Title = string.IsNullOrWhiteSpace(title) ? null : title,
-                    IconUrl = string.IsNullOrWhiteSpace(iconUrl) ? null : iconUrl,
-                    SortOrder = sortOrder++,
-                    RecordUri = linkEl.TryGetProperty("uri", out var uriProp) ? uriProp.GetString() : null,
-                    RecordCid = linkEl.TryGetProperty("cid", out var cidProp) ? cidProp.GetString() : null,
-                    CreatedAt = DateTime.UtcNow
-                });
-            }
+            user.ProfileLinks.Add(parsedLink);
         }
 
         return user;
+    }
+
+    public static List<ProfileLink> ParseProfileLinksFromActorElement(JsonElement root, Guid userId)
+    {
+        var result = new List<ProfileLink>();
+        if (!root.TryGetProperty("links", out var linksProp) || linksProp.ValueKind != JsonValueKind.Array)
+        {
+            return result;
+        }
+
+        var sortOrder = 0;
+        foreach (var linkEl in linksProp.EnumerateArray())
+        {
+            if (sortOrder >= 10) break;
+            var valueEl = linkEl.TryGetProperty("value", out var nestedVal) && nestedVal.ValueKind == JsonValueKind.Object
+                ? nestedVal
+                : linkEl;
+
+            var rawUrl = valueEl.TryGetProperty("url", out var urlProp) ? urlProp.GetString() : null;
+            if (string.IsNullOrWhiteSpace(rawUrl) ||
+                !Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var parsedUrl) ||
+                (parsedUrl.Scheme != Uri.UriSchemeHttp && parsedUrl.Scheme != Uri.UriSchemeHttps))
+            {
+                continue;
+            }
+
+            var title = valueEl.TryGetProperty("title", out var titleProp) ? titleProp.GetString()?.Trim() : null;
+            if (title != null && title.Length > 64) title = title.Substring(0, 64);
+
+            string? iconUrl = null;
+            if (valueEl.TryGetProperty("iconUrl", out var iconUrlProp) && iconUrlProp.ValueKind == JsonValueKind.String)
+            {
+                iconUrl = iconUrlProp.GetString();
+            }
+            else if (valueEl.TryGetProperty("icon", out var iconProp) && iconProp.ValueKind == JsonValueKind.String)
+            {
+                iconUrl = iconProp.GetString();
+            }
+
+            result.Add(new ProfileLink
+            {
+                Id = Guid.NewGuid(),
+                UserId = userId,
+                Url = parsedUrl.AbsoluteUri,
+                Title = string.IsNullOrWhiteSpace(title) ? null : title,
+                IconUrl = string.IsNullOrWhiteSpace(iconUrl) ? null : iconUrl,
+                SortOrder = sortOrder++,
+                RecordUri = linkEl.TryGetProperty("uri", out var uriProp) ? uriProp.GetString() : null,
+                RecordCid = linkEl.TryGetProperty("cid", out var cidProp) ? cidProp.GetString() : null,
+                CreatedAt = DateTime.UtcNow
+            });
+        }
+
+        return result;
     }
     public async Task<List<MutedWord>> GetMutedWordsAsync(Guid userId, CancellationToken ct = default) => await _unitOfWork.MutedWords.Query()
         .Where(m => m.UserId == userId)

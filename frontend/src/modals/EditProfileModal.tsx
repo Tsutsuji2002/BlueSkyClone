@@ -292,7 +292,11 @@ const EditProfileModal: React.FC = () => {
             dispatch(closeEditProfile());
         } catch (error) {
             console.error('Failed to update profile:', error);
-            dispatch(showToast({ message: String(error) || 'Failed to update profile.', type: 'error' }));
+            const errorMessage =
+                (error as { data?: { message?: string }; message?: string })?.data?.message ||
+                (error as { message?: string })?.message ||
+                'Failed to update profile.';
+            dispatch(showToast({ message: errorMessage, type: 'error' }));
         }
     };
 
