@@ -5008,14 +5008,51 @@ public class PostService : IPostService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var localPostRows = await _unitOfWork.Posts.Query()
-            .AsNoTracking()
-            .Where(p =>
-                (p.Uri != null && allUris.Contains(p.Uri)) ||
-                (p.Cid != null && allCids.Contains(p.Cid)) ||
-                (p.Tid != null && allRkeys.Contains(p.Tid)))
-            .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid, p.BookmarksCount })
-            .ToListAsync();
+        var uriList = allUris.ToList();
+        var byUriRows = uriList.Count > 0
+            ? await _unitOfWork.Posts.Query()
+                .AsNoTracking()
+                .Where(p => p.Uri != null && uriList.Contains(p.Uri))
+                .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid, p.BookmarksCount })
+                .ToListAsync()
+            : new();
+
+        var localPostRows = byUriRows.ToList();
+        var matchedPostIds = localPostRows.Select(p => p.Id).ToHashSet();
+        var matchedTids = localPostRows
+            .Where(p => !string.IsNullOrEmpty(p.Tid))
+            .Select(p => p.Tid!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var remainingRkeys = allRkeys.Where(rk => !matchedTids.Contains(rk)).ToList();
+        if (remainingRkeys.Count > 0)
+        {
+            var byTidRows = await _unitOfWork.Posts.Query()
+                .AsNoTracking()
+                .Where(p => remainingRkeys.Contains(p.Tid))
+                .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid, p.BookmarksCount })
+                .ToListAsync();
+            foreach (var row in byTidRows)
+            {
+                if (matchedPostIds.Add(row.Id))
+                    localPostRows.Add(row);
+            }
+        }
+
+        if (!localPostRows.Any() && allCids.Count > 0)
+        {
+            var cidList = allCids.ToList();
+            var byCidRows = await _unitOfWork.Posts.Query()
+                .AsNoTracking()
+                .Where(p => p.Cid != null && cidList.Contains(p.Cid))
+                .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid, p.BookmarksCount })
+                .ToListAsync();
+            foreach (var row in byCidRows)
+            {
+                if (matchedPostIds.Add(row.Id))
+                    localPostRows.Add(row);
+            }
+        }
 
         if (!localPostRows.Any()) return;
 
@@ -7334,47 +7371,96 @@ public class PostService : IPostService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        // Fast AsNoTracking queries on single DbContext instance
-        var matchedPosts = await _unitOfWork.Posts.Query()
-            .AsNoTracking()
-            .Where(p =>
-                (p.Uri != null && loweredUris.Contains(p.Uri)) ||
-                (p.Tid != null && rkeys.Contains(p.Tid)))
-            .Select(p => new { p.Id, p.Uri, p.Tid, p.AuthorId, p.BookmarksCount })
-            .ToListAsync();
+        var uriCandidates = normalizedUris
+            .Concat(loweredUris)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        // Index-seek Posts separately by Uri and Tid (avoids SQL OR table scans + lock contention)
+        var byUriPosts = uriCandidates.Count > 0
+            ? await _unitOfWork.Posts.Query()
+                .AsNoTracking()
+                .Where(p => p.Uri != null && uriCandidates.Contains(p.Uri))
+                .Select(p => new { p.Id, p.Uri, p.Tid, p.AuthorId, p.BookmarksCount })
+                .ToListAsync()
+            : new();
+
+        var matchedPosts = byUriPosts.ToList();
+        var seenPostIds = matchedPosts.Select(p => p.Id).ToHashSet();
+        var matchedTids = matchedPosts
+            .Where(p => !string.IsNullOrWhiteSpace(p.Tid))
+            .Select(p => p.Tid!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var remainingRkeys = rkeys.Where(rk => !matchedTids.Contains(rk)).ToList();
+        if (remainingRkeys.Count > 0)
+        {
+            var byTidPosts = await _unitOfWork.Posts.Query()
+                .AsNoTracking()
+                .Where(p => remainingRkeys.Contains(p.Tid))
+                .Select(p => new { p.Id, p.Uri, p.Tid, p.AuthorId, p.BookmarksCount })
+                .ToListAsync();
+
+            foreach (var p in byTidPosts)
+            {
+                if (seenPostIds.Add(p.Id))
+                    matchedPosts.Add(p);
+            }
+        }
 
         var matchedIds = matchedPosts.Select(p => p.Id).Distinct().ToList();
+        var matchedPostLookup = matchedPosts
+            .GroupBy(p => p.Id)
+            .ToDictionary(g => g.Key, g => g.First());
 
-        // Optimized SQL queries: target only relevant post IDs, TIDs, or URIs directly in the database
-        var likes = await _unitOfWork.Likes.Query()
-            .AsNoTracking()
-            .Where(l => l.UserId == userId && (
-                (matchedIds.Count > 0 && matchedIds.Contains(l.PostId)) ||
-                (l.Tid != null && rkeys.Contains(l.Tid)) ||
-                (l.Post != null && l.Post.Uri != null && loweredUris.Contains(l.Post.Uri))
-            ))
-            .Select(l => new { l.PostId, Uri = l.Post != null ? l.Post.Uri : null, Tid = l.Tid, LikeUri = l.Uri })
-            .ToListAsync();
+        // Direct Clustered PK seeks (UserId, PostId) with NO Posts JOIN and NO OR predicates
+        var likesByPostId = matchedIds.Count > 0
+            ? await _unitOfWork.Likes.Query()
+                .AsNoTracking()
+                .Where(l => l.UserId == userId && matchedIds.Contains(l.PostId))
+                .Select(l => new { l.PostId, l.Tid, LikeUri = l.Uri })
+                .ToListAsync()
+            : new();
 
-        var reposts = await _unitOfWork.Reposts.Query()
-            .AsNoTracking()
-            .Where(r => r.UserId == userId && (
-                (matchedIds.Count > 0 && matchedIds.Contains(r.PostId)) ||
-                (r.Tid != null && rkeys.Contains(r.Tid)) ||
-                (r.Post != null && r.Post.Uri != null && loweredUris.Contains(r.Post.Uri))
-            ))
-            .Select(r => new { r.PostId, Uri = r.Post != null ? r.Post.Uri : null, Tid = r.Tid, RepostUri = r.Uri })
-            .ToListAsync();
+        var repostsByPostId = matchedIds.Count > 0
+            ? await _unitOfWork.Reposts.Query()
+                .AsNoTracking()
+                .Where(r => r.UserId == userId && matchedIds.Contains(r.PostId))
+                .Select(r => new { r.PostId, r.Tid, RepostUri = r.Uri })
+                .ToListAsync()
+            : new();
 
-        var bookmarks = await _unitOfWork.Bookmarks.Query()
-            .AsNoTracking()
-            .Where(b => b.UserId == userId && (
-                (matchedIds.Count > 0 && matchedIds.Contains(b.PostId)) ||
-                (b.Tid != null && rkeys.Contains(b.Tid)) ||
-                (b.Post != null && b.Post.Uri != null && loweredUris.Contains(b.Post.Uri))
-            ))
-            .Select(b => new { b.PostId, Uri = b.Post != null ? b.Post.Uri : null, Tid = b.Tid, PostTid = b.Post != null ? b.Post.Tid : null })
-            .ToListAsync();
+        var bookmarksByPostId = matchedIds.Count > 0
+            ? await _unitOfWork.Bookmarks.Query()
+                .AsNoTracking()
+                .Where(b => b.UserId == userId && matchedIds.Contains(b.PostId))
+                .Select(b => new { b.PostId, b.Tid })
+                .ToListAsync()
+            : new();
+
+        var likes = likesByPostId
+            .Select(l =>
+            {
+                matchedPostLookup.TryGetValue(l.PostId, out var mp);
+                return new { l.PostId, Uri = mp?.Uri, Tid = l.Tid, LikeUri = l.LikeUri };
+            })
+            .ToList();
+
+        var reposts = repostsByPostId
+            .Select(r =>
+            {
+                matchedPostLookup.TryGetValue(r.PostId, out var mp);
+                return new { r.PostId, Uri = mp?.Uri, Tid = r.Tid, RepostUri = r.RepostUri };
+            })
+            .ToList();
+
+        var bookmarks = bookmarksByPostId
+            .Select(b =>
+            {
+                matchedPostLookup.TryGetValue(b.PostId, out var mp);
+                return new { b.PostId, Uri = mp?.Uri, Tid = b.Tid, PostTid = mp?.Tid };
+            })
+            .ToList();
 
         var likeByUri = likes
             .Where(x => !string.IsNullOrWhiteSpace(x.Uri))

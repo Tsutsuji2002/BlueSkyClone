@@ -1,7 +1,7 @@
 import { apiSlice } from './apiSlice';
 import { Post } from '../../types';
 import { mapAtProtoPostToPost } from '../../utils/postMapper';
-import { hydrateInteractionsAsync } from '../slices/postsSlice';
+import { hydrateInteractionsAsync, seedInteractionTruth } from '../slices/postsSlice';
 
 export const postApi = apiSlice.injectEndpoints({
     endpoints: (builder) => ({
@@ -117,6 +117,7 @@ export const postApi = apiSlice.injectEndpoints({
                 try {
                     const { data } = await queryFulfilled;
                     if (data?.allPosts?.length) {
+                        dispatch(seedInteractionTruth(data.allPosts));
                         dispatch((hydrateInteractionsAsync as any)(data.allPosts));
                     }
                 } catch (e) {}

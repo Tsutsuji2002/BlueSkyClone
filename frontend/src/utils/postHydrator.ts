@@ -176,7 +176,7 @@ export const fetchLocalInteractionStatuses = async (uris: string[]): Promise<Int
         });
 
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        const timeoutId = setTimeout(() => controller.abort(), 15000);
         const token = localStorage.getItem('token');
         const authHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
         if (token) authHeaders['Authorization'] = `Bearer ${token}`;
@@ -263,7 +263,7 @@ export const fetchRemoteViewerStates = async (uris: string[]): Promise<Interacti
         });
 
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        const timeoutId = setTimeout(() => controller.abort(), 12000);
         const token = localStorage.getItem('token');
         const authHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
         if (token) authHeaders['Authorization'] = `Bearer ${token}`;
