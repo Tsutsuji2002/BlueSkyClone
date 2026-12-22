@@ -1332,6 +1332,49 @@ namespace BSkyClone.Controllers
                     request.Subject.Cid
                 );
 
+                // Also forward report to Bluesky Moderation Service (Ozone) when user has a remote DID
+                if (!string.IsNullOrEmpty(user.Did) && !user.Did.StartsWith("did:local:", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        var token = await _userService.GetOrRefreshBlueskyTokenAsync(userId);
+                        if (!string.IsNullOrWhiteSpace(token))
+                        {
+                            await _xrpcProxy.ProxyRequestAsync(
+                                user.Did,
+                                "com.atproto.moderation.createReport",
+                                new Dictionary<string, string?>(),
+                                token,
+                                "POST",
+                                new
+                                {
+                                    reasonType = request.ReasonType,
+                                    reason = request.Reason ?? "",
+                                    subject = new Dictionary<string, object?>
+                                    {
+                                        ["$type"] = request.Subject.Type.Contains("repoRef", StringComparison.OrdinalIgnoreCase)
+                                            ? "com.atproto.admin.defs#repoRef"
+                                            : "com.atproto.repo.strongRef",
+                                        ["did"] = request.Subject.Type.Contains("repoRef", StringComparison.OrdinalIgnoreCase)
+                                            ? (request.Subject.Did ?? subjectUri)
+                                            : null,
+                                        ["uri"] = request.Subject.Type.Contains("repoRef", StringComparison.OrdinalIgnoreCase)
+                                            ? null
+                                            : subjectUri,
+                                        ["cid"] = request.Subject.Type.Contains("repoRef", StringComparison.OrdinalIgnoreCase)
+                                            ? null
+                                            : request.Subject.Cid
+                                    }
+                                },
+                                userId);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Remote Bluesky createReport forwarding failed (local report saved).");
+                    }
+                }
+
                 return Ok(new Lexicons.Com.Atproto.Moderation.CreateReportResponse
                 {
                     Id = report.Id.GetHashCode(), // Mocking a long ID for lexicon compliance

@@ -61,6 +61,7 @@ const ModerationListsPage = React.lazy(() => import('../pages/ModerationListsPag
 const MutedAccountsPage = React.lazy(() => import('../pages/MutedAccountsPage'));
 const BlockedAccountsPage = React.lazy(() => import('../pages/BlockedAccountsPage'));
 const VerificationSettingsPage = React.lazy(() => import('../pages/VerificationSettingsPage'));
+const ModerationInboxPage = React.lazy(() => import('../pages/ModerationInboxPage'));
 
 const PostDetailPage = React.lazy(() => import('../pages/PostDetailPage'));
 const PostRepostedByPage = React.lazy(() => import('../pages/PostRepostedByPage'));
@@ -234,6 +235,11 @@ const AppRoutes: React.FC = () => {
                     <Route path="settings/moderation/verification" element={
                         <ProtectedRoute>
                             <VerificationSettingsPage />
+                        </ProtectedRoute>
+                    } />
+                    <Route path="settings/moderation/inbox" element={
+                        <ProtectedRoute>
+                            <ModerationInboxPage />
                         </ProtectedRoute>
                     } />
                     <Route path="settings/notifications" element={

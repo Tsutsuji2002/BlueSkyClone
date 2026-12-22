@@ -15,8 +15,10 @@ import {
     FiChevronRight,
     FiShield,
     FiInfo,
-    FiLock
+    FiLock,
+    FiInbox
 } from 'react-icons/fi';
+import { moderationInboxService } from '../services/moderationInboxService';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import api from '../utils/api';
 import { cn } from '../utils/classNames';
@@ -40,7 +42,8 @@ const ModerationSettingsPage: React.FC = () => {
         mutes: 0,
         blocks: 0,
         lists: 0,
-        mutedWords: 0
+        mutedWords: 0,
+        inboxUnread: 0
     });
     const [loadingCounts, setLoadingCounts] = React.useState(true);
 
@@ -51,18 +54,20 @@ const ModerationSettingsPage: React.FC = () => {
     const fetchCounts = async () => {
         try {
             setLoadingCounts(true);
-            const [mutesRes, blocksRes, listsRes, wordsRes] = await Promise.all([
+            const [mutesRes, blocksRes, listsRes, wordsRes, unreadCount] = await Promise.all([
                 api.get('/xrpc/app.bsky.graph.getMutes?limit=1'),
                 api.get('/xrpc/app.bsky.graph.getBlocks?limit=1'),
                 api.get('/Lists/my?purpose=app.bsky.graph.defs%23modlist'),
-                api.get('/users/muted-words')
+                api.get('/users/muted-words'),
+                moderationInboxService.getUnreadCount().catch(() => 0)
             ]);
 
             setCounts({
                 mutes: (mutesRes.data as any).mutes?.length || 0,
                 blocks: (blocksRes.data as any).blocks?.length || 0,
                 lists: (listsRes.data as any).length || 0,
-                mutedWords: (wordsRes.data as any).length || 0
+                mutedWords: (wordsRes.data as any).length || 0,
+                inboxUnread: unreadCount
             });
         } catch (error) {
             console.error('Failed to fetch moderation counts:', error);
@@ -162,6 +167,12 @@ const ModerationSettingsPage: React.FC = () => {
                         {t('moderation.title')}
                     </h2>
                     <div className="flex flex-col">
+                        <MenuLinkItem
+                            icon={<FiInbox size={22} className="text-blue-500" />}
+                            label={`${t('moderation.inbox_title', 'Moderation inbox')} (Beta)`}
+                            count={counts.inboxUnread > 0 ? `${counts.inboxUnread} unread` : undefined}
+                            onClick={() => navigate('/settings/moderation/inbox')}
+                        />
                         <MenuLinkItem
                             icon={<FiEdit size={22} className="text-blue-500" />}
                             label={t('moderation.interaction_settings')}

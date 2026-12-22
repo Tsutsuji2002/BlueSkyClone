@@ -100,6 +100,18 @@ public class AdminService : IAdminService
         if (user == null) return false;
 
         user.IsBanned = true;
+        await _context.ModerationNotices.AddAsync(new ModerationNotice
+        {
+            Id = Guid.NewGuid(),
+            UserId = userId,
+            ActionType = "suspension",
+            Title = "Account Suspended",
+            Message = "Your account has been suspended by moderation. You may submit an appeal for review.",
+            SubjectType = "account",
+            SubjectUri = user.Did ?? user.Handle,
+            StrikePoints = 3,
+            CreatedAt = DateTime.UtcNow
+        });
         await _context.SaveChangesAsync();
         return true;
     }
@@ -200,6 +212,19 @@ public class AdminService : IAdminService
         if (post == null) return false;
 
         post.IsDeleted = true;
+        await _context.ModerationNotices.AddAsync(new ModerationNotice
+        {
+            Id = Guid.NewGuid(),
+            UserId = post.AuthorId,
+            ActionType = "takedown",
+            Title = "Post Removed by Moderation",
+            Message = "One of your posts was hidden by moderation for violating community guidelines.",
+            SubjectType = "post",
+            SubjectUri = post.Uri ?? post.Id.ToString(),
+            StrikePoints = 1,
+            ExpiresAt = DateTime.UtcNow.AddDays(90),
+            CreatedAt = DateTime.UtcNow
+        });
         await _context.SaveChangesAsync();
         return true;
     }

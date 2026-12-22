@@ -72,6 +72,8 @@ public partial class BSkyDbContext : DbContext
     public virtual DbSet<Report> Reports { get; set; }
     public virtual DbSet<Label> Labels { get; set; }
     public virtual DbSet<AccessLog> AccessLogs { get; set; }
+    public virtual DbSet<ModerationNotice> ModerationNotices { get; set; }
+    public virtual DbSet<ModerationAppeal> ModerationAppeals { get; set; }
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
@@ -819,6 +821,56 @@ public partial class BSkyDbContext : DbContext
                 .HasForeignKey(d => d.UserId)
                 .OnDelete(DeleteBehavior.Cascade)
                 .HasConstraintName("FK_ProfileLinkUser");
+        });
+
+        modelBuilder.Entity<ModerationNotice>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasDefaultValueSql("(newsequentialid())");
+            entity.Property(e => e.ActionType).HasMaxLength(32).HasDefaultValue("info");
+            entity.Property(e => e.Title).HasMaxLength(200);
+            entity.Property(e => e.SubjectType).HasMaxLength(32);
+            entity.Property(e => e.SubjectUri).HasMaxLength(512);
+            entity.Property(e => e.LabelVal).HasMaxLength(100);
+            entity.Property(e => e.ExternalId).HasMaxLength(256);
+            entity.Property(e => e.StrikePoints).HasDefaultValue(0);
+            entity.Property(e => e.IsResolved).HasDefaultValue(false);
+            entity.Property(e => e.IsRead).HasDefaultValue(false);
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("(getutcdate())");
+
+            entity.HasIndex(e => new { e.UserId, e.CreatedAt }, "IX_ModerationNotices_UserId_CreatedAt");
+            entity.HasIndex(e => new { e.UserId, e.ExternalId }, "IX_ModerationNotices_UserId_ExternalId");
+
+            entity.HasOne(d => d.User)
+                .WithMany()
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_ModerationNoticeUser");
+        });
+
+        modelBuilder.Entity<ModerationAppeal>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasDefaultValueSql("(newsequentialid())");
+            entity.Property(e => e.Reason).HasMaxLength(1000);
+            entity.Property(e => e.Status).HasMaxLength(20).HasDefaultValue("pending");
+            entity.Property(e => e.ResolutionNote).HasMaxLength(1000);
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("(getutcdate())");
+
+            entity.HasIndex(e => new { e.Status, e.CreatedAt }, "IX_ModerationAppeals_Status_CreatedAt");
+            entity.HasIndex(e => e.NoticeId, "IX_ModerationAppeals_NoticeId");
+
+            entity.HasOne(d => d.Notice)
+                .WithMany(n => n.Appeals)
+                .HasForeignKey(d => d.NoticeId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_ModerationAppealNotice");
+
+            entity.HasOne(d => d.User)
+                .WithMany()
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_ModerationAppealUser");
         });
 
         OnModelCreatingPartial(modelBuilder);

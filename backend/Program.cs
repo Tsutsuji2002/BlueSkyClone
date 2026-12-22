@@ -245,6 +245,7 @@ builder.Services.AddScoped<ICryptoService, CryptoService>();
 builder.Services.AddScoped<IXrpcProxyService, XrpcProxyService>();
 builder.Services.AddScoped<IChatProxyService, ChatProxyService>();
 builder.Services.AddScoped<ILabelingService, LabelingService>();
+builder.Services.AddScoped<IModerationInboxService, ModerationInboxService>();
 builder.Services.AddSingleton<PerformanceMonitoringService>();
 builder.Services.AddHostedService<FirehoseService>();
 builder.Services.AddHostedService<DbCleanupService>();
@@ -708,6 +709,76 @@ END
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to verify ProfileLinks schema.");
+        }
+
+        // Dedicated ModerationInbox schema creation
+        try
+        {
+            context.Database.ExecuteSqlRaw(@"
+IF COL_LENGTH('Reports', 'ResolutionNote') IS NULL
+BEGIN
+    ALTER TABLE [Reports] ADD [ResolutionNote] nvarchar(1000) NULL;
+END
+IF COL_LENGTH('Reports', 'ReviewedByAdminId') IS NULL
+BEGIN
+    ALTER TABLE [Reports] ADD [ReviewedByAdminId] uniqueidentifier NULL;
+END
+IF COL_LENGTH('Reports', 'ReviewedAt') IS NULL
+BEGIN
+    ALTER TABLE [Reports] ADD [ReviewedAt] datetime2 NULL;
+END
+
+IF OBJECT_ID('ModerationNotices', 'U') IS NULL
+BEGIN
+    CREATE TABLE [ModerationNotices] (
+        [Id] uniqueidentifier NOT NULL DEFAULT NEWSEQUENTIALID(),
+        [UserId] uniqueidentifier NOT NULL,
+        [ActionType] nvarchar(32) NOT NULL DEFAULT N'info',
+        [Title] nvarchar(200) NOT NULL,
+        [Message] nvarchar(max) NOT NULL,
+        [SubjectType] nvarchar(32) NULL,
+        [SubjectUri] nvarchar(512) NULL,
+        [LabelVal] nvarchar(100) NULL,
+        [StrikePoints] int NOT NULL DEFAULT 0,
+        [ExpiresAt] datetime2 NULL,
+        [IsResolved] bit NOT NULL DEFAULT 0,
+        [IsRead] bit NOT NULL DEFAULT 0,
+        [CreatedByAdminId] uniqueidentifier NULL,
+        [RelatedReportId] uniqueidentifier NULL,
+        [ExternalId] nvarchar(256) NULL,
+        [CreatedAt] datetime2 NOT NULL DEFAULT GETUTCDATE(),
+        CONSTRAINT [PK_ModerationNotices] PRIMARY KEY ([Id]),
+        CONSTRAINT [FK_ModerationNoticeUser] FOREIGN KEY ([UserId]) REFERENCES [Users]([Id]) ON DELETE CASCADE
+    );
+    CREATE INDEX [IX_ModerationNotices_UserId_CreatedAt] ON [ModerationNotices] ([UserId], [CreatedAt]);
+    CREATE INDEX [IX_ModerationNotices_UserId_ExternalId] ON [ModerationNotices] ([UserId], [ExternalId]);
+END
+
+IF OBJECT_ID('ModerationAppeals', 'U') IS NULL
+BEGIN
+    CREATE TABLE [ModerationAppeals] (
+        [Id] uniqueidentifier NOT NULL DEFAULT NEWSEQUENTIALID(),
+        [NoticeId] uniqueidentifier NOT NULL,
+        [UserId] uniqueidentifier NOT NULL,
+        [Reason] nvarchar(1000) NOT NULL,
+        [Status] nvarchar(20) NOT NULL DEFAULT N'pending',
+        [ResolutionNote] nvarchar(1000) NULL,
+        [ReviewedByAdminId] uniqueidentifier NULL,
+        [ReviewedAt] datetime2 NULL,
+        [CreatedAt] datetime2 NOT NULL DEFAULT GETUTCDATE(),
+        CONSTRAINT [PK_ModerationAppeals] PRIMARY KEY ([Id]),
+        CONSTRAINT [FK_ModerationAppealNotice] FOREIGN KEY ([NoticeId]) REFERENCES [ModerationNotices]([Id]) ON DELETE CASCADE,
+        CONSTRAINT [FK_ModerationAppealUser] FOREIGN KEY ([UserId]) REFERENCES [Users]([Id])
+    );
+    CREATE INDEX [IX_ModerationAppeals_Status_CreatedAt] ON [ModerationAppeals] ([Status], [CreatedAt]);
+    CREATE INDEX [IX_ModerationAppeals_NoticeId] ON [ModerationAppeals] ([NoticeId]);
+END
+");
+            logger.LogInformation("Verified ModerationInbox schema.");
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to verify ModerationInbox schema.");
         }
 
 

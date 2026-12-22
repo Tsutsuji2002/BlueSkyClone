@@ -705,6 +705,137 @@ namespace BSkyClone.Migrations
                     b.ToTable("MessageReactions");
                 });
 
+            modelBuilder.Entity("BSkyClone.Models.ModerationAppeal", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValueSql("(newsequentialid())");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("(getutcdate())");
+
+                    b.Property<Guid>("NoticeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("ResolutionNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ReviewedByAdminId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("pending");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex(new[] { "NoticeId" }, "IX_ModerationAppeals_NoticeId");
+
+                    b.HasIndex(new[] { "Status", "CreatedAt" }, "IX_ModerationAppeals_Status_CreatedAt");
+
+                    b.ToTable("ModerationAppeals");
+                });
+
+            modelBuilder.Entity("BSkyClone.Models.ModerationNotice", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValueSql("(newsequentialid())");
+
+                    b.Property<string>("ActionType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .HasDefaultValue("info");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("(getutcdate())");
+
+                    b.Property<Guid?>("CreatedByAdminId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ExternalId")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<bool>("IsRead")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool>("IsResolved")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("LabelVal")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid?>("RelatedReportId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("StrikePoints")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("SubjectType")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("SubjectUri")
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex(new[] { "UserId", "CreatedAt" }, "IX_ModerationNotices_UserId_CreatedAt");
+
+                    b.HasIndex(new[] { "UserId", "ExternalId" }, "IX_ModerationNotices_UserId_ExternalId");
+
+                    b.ToTable("ModerationNotices");
+                });
+
             modelBuilder.Entity("BSkyClone.Models.MutedAccount", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -1125,6 +1256,16 @@ namespace BSkyClone.Migrations
                         .HasColumnType("nvarchar(50)");
 
                     b.Property<Guid>("ReporterId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ResolutionNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ReviewedByAdminId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("Status")
@@ -2088,6 +2229,39 @@ namespace BSkyClone.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("BSkyClone.Models.ModerationAppeal", b =>
+                {
+                    b.HasOne("BSkyClone.Models.ModerationNotice", "Notice")
+                        .WithMany("Appeals")
+                        .HasForeignKey("NoticeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_ModerationAppealNotice");
+
+                    b.HasOne("BSkyClone.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("FK_ModerationAppealUser");
+
+                    b.Navigation("Notice");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("BSkyClone.Models.ModerationNotice", b =>
+                {
+                    b.HasOne("BSkyClone.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_ModerationNoticeUser");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("BSkyClone.Models.MutedAccount", b =>
                 {
                     b.HasOne("BSkyClone.Models.User", "MutedUser")
@@ -2408,6 +2582,11 @@ namespace BSkyClone.Migrations
                     b.Navigation("LinkPreview");
 
                     b.Navigation("Reactions");
+                });
+
+            modelBuilder.Entity("BSkyClone.Models.ModerationNotice", b =>
+                {
+                    b.Navigation("Appeals");
                 });
 
             modelBuilder.Entity("BSkyClone.Models.Post", b =>

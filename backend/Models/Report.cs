@@ -35,5 +35,12 @@ public class Report
 
     [Required]
     [MaxLength(20)]
-    public string Status { get; set; } = "open"; // open, resolved, dismissed
+    public string Status { get; set; } = "open"; // open, under_review, resolved, action_taken, dismissed
+
+    [MaxLength(1000)]
+    public string? ResolutionNote { get; set; }
+
+    public Guid? ReviewedByAdminId { get; set; }
+
+    public DateTime? ReviewedAt { get; set; }
 }

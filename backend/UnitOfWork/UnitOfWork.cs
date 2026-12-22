@@ -15,6 +15,8 @@ public class UnitOfWork : IUnitOfWork
     private IRepository<ProfileLink>? _profileLinks;
     private IRepository<Report>? _reports;
     private IRepository<Label>? _labels;
+    private IRepository<ModerationNotice>? _moderationNotices;
+    private IRepository<ModerationAppeal>? _moderationAppeals;
 
     public UnitOfWork(BSkyDbContext context)
     {
@@ -50,6 +52,8 @@ public class UnitOfWork : IUnitOfWork
     public IRepository<Report> Reports => _reports ??= new Repository<Report>(_context);
     public IRepository<Label> Labels => _labels ??= new Repository<Label>(_context);
     public IRepository<HiddenRepostAccount> HiddenRepostAccounts => _hiddenRepostAccounts ??= new Repository<HiddenRepostAccount>(_context);
+    public IRepository<ModerationNotice> ModerationNotices => _moderationNotices ??= new Repository<ModerationNotice>(_context);
+    public IRepository<ModerationAppeal> ModerationAppeals => _moderationAppeals ??= new Repository<ModerationAppeal>(_context);
 
     private IBlockRepository? _blocks;
     private IMuteRepository? _mutes;

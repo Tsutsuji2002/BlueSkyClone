@@ -12,10 +12,18 @@ namespace BSkyClone.Controllers;
 public class AdminController : ControllerBase
 {
     private readonly IAdminService _adminService;
+    private readonly IModerationInboxService _moderationInboxService;
 
-    public AdminController(IAdminService adminService)
+    public AdminController(IAdminService adminService, IModerationInboxService moderationInboxService)
     {
         _adminService = adminService;
+        _moderationInboxService = moderationInboxService;
+    }
+
+    private Guid? GetAdminUserId()
+    {
+        var raw = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        return Guid.TryParse(raw, out var id) ? id : null;
     }
 
     [HttpGet("stats")]
@@ -214,6 +222,59 @@ public class AdminController : ControllerBase
     {
         var result = await _adminService.GetMutesAsync(skip, take, search);
         return Ok(result);
+    }
+
+    [HttpGet("moderation/reports")]
+    public async Task<IActionResult> GetReports([FromQuery] int skip = 0, [FromQuery] int take = 20, [FromQuery] string? status = null, [FromQuery] string? search = null)
+    {
+        var result = await _moderationInboxService.GetAdminReportsAsync(skip, take, status, search);
+        return Ok(result);
+    }
+
+    [HttpPatch("moderation/reports/{id:guid}")]
+    public async Task<IActionResult> ResolveReport(Guid id, [FromBody] ResolveReportRequest request)
+    {
+        var adminId = GetAdminUserId();
+        if (!adminId.HasValue) return Unauthorized();
+
+        var success = await _moderationInboxService.ResolveReportAsync(id, adminId.Value, request);
+        if (!success) return NotFound(new { message = "Report not found" });
+        return Ok(new { message = "Report updated successfully" });
+    }
+
+    [HttpGet("moderation/appeals")]
+    public async Task<IActionResult> GetAppeals([FromQuery] int skip = 0, [FromQuery] int take = 20, [FromQuery] string? status = null, [FromQuery] string? search = null)
+    {
+        var result = await _moderationInboxService.GetAdminAppealsAsync(skip, take, status, search);
+        return Ok(result);
+    }
+
+    [HttpPatch("moderation/appeals/{id:guid}")]
+    public async Task<IActionResult> ReviewAppeal(Guid id, [FromBody] ReviewAppealRequest request)
+    {
+        var adminId = GetAdminUserId();
+        if (!adminId.HasValue) return Unauthorized();
+
+        var success = await _moderationInboxService.ReviewAppealAsync(id, adminId.Value, request);
+        if (!success) return NotFound(new { message = "Appeal not found" });
+        return Ok(new { message = "Appeal reviewed successfully" });
+    }
+
+    [HttpPost("moderation/notices")]
+    public async Task<IActionResult> CreateNotice([FromBody] CreateModerationNoticeRequest request)
+    {
+        var adminId = GetAdminUserId();
+        if (!adminId.HasValue) return Unauthorized();
+
+        try
+        {
+            var notice = await _moderationInboxService.CreateNoticeAsync(request, adminId.Value);
+            return Ok(notice);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
     }
 
     // ── Hashtags Management ──

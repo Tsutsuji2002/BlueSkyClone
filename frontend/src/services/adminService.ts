@@ -1,5 +1,6 @@
 import { API_BASE_URL } from '../constants';
 import { AdminStats, AdminList, AdminConversation, AdminBlock, AdminMute, BroadcastNotificationRequest, PaginatedResult, AdminUser, AdminPost, AdminFeed, AdminInterest, AdminHashtag, AccessLog, AccessLogStats } from '../types/admin';
+import { AdminAppeal, AdminReport } from '../types/moderationInbox';
 
 export const adminService = {
     getUsers: async (skip = 0, take = 20, search?: string): Promise<PaginatedResult<AdminUser>> => {
@@ -322,5 +323,79 @@ export const adminService = {
         });
         if (!response.ok) throw new Error('Failed to fetch access log stats');
         return response.json();
+    },
+
+    getModerationReports: async (skip = 0, take = 20, status = 'all', search?: string): Promise<PaginatedResult<AdminReport>> => {
+        const query = new URLSearchParams({ skip: skip.toString(), take: take.toString() });
+        if (status && status !== 'all') query.append('status', status);
+        if (search) query.append('search', search);
+        const response = await fetch(`${API_BASE_URL}/admin/moderation/reports?${query.toString()}`, {
+            credentials: 'include'
+        });
+        if (!response.ok) throw new Error('Failed to fetch moderation reports');
+        return response.json();
+    },
+
+    resolveModerationReport: async (
+        id: string,
+        payload: {
+            status: string;
+            resolutionNote?: string;
+            issueNotice?: boolean;
+            noticeActionType?: string;
+            noticeTitle?: string;
+            noticeMessage?: string;
+            strikePoints?: number;
+            expiresInDays?: number;
+        }
+    ): Promise<void> => {
+        const response = await fetch(`${API_BASE_URL}/admin/moderation/reports/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify(payload)
+        });
+        if (!response.ok) throw new Error('Failed to update report');
+    },
+
+    getModerationAppeals: async (skip = 0, take = 20, status = 'all', search?: string): Promise<PaginatedResult<AdminAppeal>> => {
+        const query = new URLSearchParams({ skip: skip.toString(), take: take.toString() });
+        if (status && status !== 'all') query.append('status', status);
+        if (search) query.append('search', search);
+        const response = await fetch(`${API_BASE_URL}/admin/moderation/appeals?${query.toString()}`, {
+            credentials: 'include'
+        });
+        if (!response.ok) throw new Error('Failed to fetch moderation appeals');
+        return response.json();
+    },
+
+    reviewModerationAppeal: async (id: string, decision: 'approved' | 'rejected', resolutionNote?: string): Promise<void> => {
+        const response = await fetch(`${API_BASE_URL}/admin/moderation/appeals/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ decision, resolutionNote })
+        });
+        if (!response.ok) throw new Error('Failed to review appeal');
+    },
+
+    issueModerationNotice: async (payload: {
+        userId: string;
+        actionType: string;
+        title: string;
+        message: string;
+        subjectType?: string;
+        subjectUri?: string;
+        labelVal?: string;
+        strikePoints?: number;
+        expiresInDays?: number;
+    }): Promise<void> => {
+        const response = await fetch(`${API_BASE_URL}/admin/moderation/notices`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify(payload)
+        });
+        if (!response.ok) throw new Error('Failed to issue moderation notice');
     }
 };

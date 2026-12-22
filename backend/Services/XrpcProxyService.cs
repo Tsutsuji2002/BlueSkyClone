@@ -138,6 +138,11 @@ namespace BSkyClone.Services
                 {
                     request.Headers.TryAddWithoutValidation("atproto-proxy", "did:web:api.bsky.app#bsky_appview");
                 }
+                else if (nsid.StartsWith("tools.ozone.", StringComparison.OrdinalIgnoreCase) ||
+                         nsid.Equals("com.atproto.moderation.createReport", StringComparison.OrdinalIgnoreCase))
+                {
+                    request.Headers.TryAddWithoutValidation("atproto-proxy", "did:plc:ar7c4by46qjdydhdevvrndac#atproto_labeler");
+                }
 
                 if (method.Equals("POST", StringComparison.OrdinalIgnoreCase) && body != null)
                 {
@@ -178,6 +183,11 @@ namespace BSkyClone.Services
                             if (nsid.StartsWith("app.bsky.", StringComparison.OrdinalIgnoreCase))
                             {
                                 retryRequest.Headers.TryAddWithoutValidation("atproto-proxy", "did:web:api.bsky.app#bsky_appview");
+                            }
+                            else if (nsid.StartsWith("tools.ozone.", StringComparison.OrdinalIgnoreCase) ||
+                                     nsid.Equals("com.atproto.moderation.createReport", StringComparison.OrdinalIgnoreCase))
+                            {
+                                retryRequest.Headers.TryAddWithoutValidation("atproto-proxy", "did:plc:ar7c4by46qjdydhdevvrndac#atproto_labeler");
                             }
                             if (method.Equals("POST", StringComparison.OrdinalIgnoreCase) && body != null)
                             {

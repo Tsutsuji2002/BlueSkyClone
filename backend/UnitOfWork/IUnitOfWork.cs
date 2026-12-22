@@ -33,5 +33,7 @@ public interface IUnitOfWork : IDisposable
     IRepository<Report> Reports { get; }
     IRepository<Label> Labels { get; }
     IRepository<HiddenRepostAccount> HiddenRepostAccounts { get; }
+    IRepository<ModerationNotice> ModerationNotices { get; }
+    IRepository<ModerationAppeal> ModerationAppeals { get; }
     Task<int> CompleteAsync();
 }
