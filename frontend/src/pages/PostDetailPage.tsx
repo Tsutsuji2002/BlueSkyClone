@@ -1275,13 +1275,18 @@ const PostDetailPage: React.FC = () => {
                         <button
                             type="button"
                             onClick={handleBookmark}
+                            aria-label={post.isBookmarked ? t('post.remove_bookmark', 'Remove from saved posts') : t('post.bookmark', 'Save post')}
                             className={cn(
                                 "p-1.5 rounded-full transition-colors",
-                                post.isBookmarked ? "text-primary-500 hover:bg-primary-500/10" : "text-[#667B99] hover:bg-primary-500/10 hover:text-primary-500"
+                                post.isBookmarked ? "text-[#1083FE] hover:bg-[#1083FE]/10" : "text-[#667B99] hover:bg-primary-500/10 hover:text-primary-500"
                             )}
                         >
                             <svg fill="none" width="22" height="22" viewBox="0 0 24 24" className="text-current pointer-events-none">
-                                <path fill="currentColor" fillRule="evenodd" clipRule="evenodd" d="M9.7 16.895a4 4 0 0 1 4.6 0l3.7 2.6V6.5a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v12.995l3.7-2.6Zm10.3 2.6c0 1.62-1.825 2.567-3.15 1.636l-3.7-2.6a2.001 2.001 0 0 0-2.3 0l-3.7 2.6C5.825 22.062 4 21.115 4 19.495V6.5a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v12.995Z" />
+                                {post.isBookmarked ? (
+                                    <path fill="currentColor" d="M4 6.5a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v12.995c0 1.62-1.825 2.567-3.15 1.636l-3.7-2.6a2.001 2.001 0 0 0-2.3 0l-3.7 2.6C5.825 22.062 4 21.115 4 19.495V6.5Z" />
+                                ) : (
+                                    <path fill="currentColor" fillRule="evenodd" clipRule="evenodd" d="M9.7 16.895a4 4 0 0 1 4.6 0l3.7 2.6V6.5a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v12.995l3.7-2.6Zm10.3 2.6c0 1.62-1.825 2.567-3.15 1.636l-3.7-2.6a2.001 2.001 0 0 0-2.3 0l-3.7 2.6C5.825 22.062 4 21.115 4 19.495V6.5a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v12.995Z" />
+                                )}
                             </svg>
                         </button>
 

@@ -869,12 +869,19 @@ const PostCard: React.FC<PostCardProps> = React.memo(({ post: postData, isOwnPos
                                         e.stopPropagation();
                                         ensureAuth(() => dispatch(toggleBookmark({ post })));
                                     }}
+                                    aria-label={post.isBookmarked ? t('post.remove_bookmark', 'Remove from saved posts') : t('post.bookmark', 'Save post')}
                                     className={cn(
-                                        "flex items-center group transition-colors p-1.5 rounded-full hover:bg-yellow-500/10",
-                                        post.isBookmarked ? "text-yellow-600" : "hover:text-yellow-500"
+                                        "flex items-center group transition-colors p-1.5 rounded-full hover:bg-primary-500/10",
+                                        post.isBookmarked ? "text-[#1083FE]" : "hover:text-primary-500"
                                     )}
                                 >
-                                    <FiBookmark size={18} className={post.isBookmarked ? "fill-current" : ""} />
+                                    <svg fill="none" width="18" height="18" viewBox="0 0 24 24" className="text-current pointer-events-none">
+                                        {post.isBookmarked ? (
+                                            <path fill="currentColor" d="M4 6.5a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v12.995c0 1.62-1.825 2.567-3.15 1.636l-3.7-2.6a2.001 2.001 0 0 0-2.3 0l-3.7 2.6C5.825 22.062 4 21.115 4 19.495V6.5Z" />
+                                        ) : (
+                                            <path fill="currentColor" fillRule="evenodd" clipRule="evenodd" d="M9.7 16.895a4 4 0 0 1 4.6 0l3.7 2.6V6.5a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v12.995l3.7-2.6Zm10.3 2.6c0 1.62-1.825 2.567-3.15 1.636l-3.7-2.6a2.001 2.001 0 0 0-2.3 0l-3.7 2.6C5.825 22.062 4 21.115 4 19.495V6.5a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v12.995Z" />
+                                        )}
+                                    </svg>
                                 </button>
 
                                 <div onClick={(e) => e.stopPropagation()} className="flex items-center">
