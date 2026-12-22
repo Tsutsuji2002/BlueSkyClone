@@ -172,6 +172,7 @@ const ProfileTabContent: React.FC<ProfileTabContentProps> = ({ userId, type, isO
                     item.isBookmarked !== truth.isBookmarked ||
                     item.likesCount !== truth.likesCount ||
                     item.repostsCount !== truth.repostsCount ||
+                    (truth.bookmarksCount !== undefined && item.bookmarksCount !== truth.bookmarksCount) ||
                     item.replyRestriction !== truth.replyRestriction ||
                     item.allowQuotes !== truth.allowQuotes) {
                     changed = true;
@@ -182,6 +183,7 @@ const ProfileTabContent: React.FC<ProfileTabContentProps> = ({ userId, type, isO
                         isBookmarked: truth.isBookmarked,
                         likesCount: truth.likesCount,
                         repostsCount: truth.repostsCount,
+                        bookmarksCount: truth.bookmarksCount ?? item.bookmarksCount,
                         replyRestriction: truth.replyRestriction,
                         allowQuotes: truth.allowQuotes,
                         viewer: truth.viewer || item.viewer

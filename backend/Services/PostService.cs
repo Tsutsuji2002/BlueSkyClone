@@ -4691,6 +4691,12 @@ public class PostService : IPostService
             var anchorItem = threadItems.FirstOrDefault(i => (int)(i["depth"] ?? -1) == 0);
             if (anchorItem == null) return null;
 
+            var anchorValue = anchorItem["value"];
+            if (anchorValue != null)
+            {
+                await InjectLocalInteractionsIntoThreadAsync(anchorValue, viewerId, includeLocalReplies: false);
+            }
+
             // Ingest in background
             _ = Task.Run(async () => {
                 try {
@@ -4700,7 +4706,11 @@ public class PostService : IPostService
                 } catch { }
             });
 
-            return new { thread = anchorItem["value"] };
+            var resultEnvelope = new Newtonsoft.Json.Linq.JObject
+            {
+                ["thread"] = anchorValue
+            };
+            return System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(resultEnvelope.ToString());
         }
         catch (Exception ex)
         {
@@ -4881,32 +4891,6 @@ public class PostService : IPostService
                 try
                 {
                     var jObject = Newtonsoft.Json.Linq.JObject.Parse(rawJson);
-                    var allCids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    var allUris = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    var postNodes = new List<Newtonsoft.Json.Linq.JToken>();
-                    var threadNodes = new List<Newtonsoft.Json.Linq.JToken>();
-
-                    // Helper to recursively find all 'post' nodes in the thread
-                    Action<Newtonsoft.Json.Linq.JToken> extractPosts = null;
-                    extractPosts = (node) =>
-                    {
-                        if (node == null) return;
-                        if (node["post"] != null)
-                        {
-                            threadNodes.Add(node);
-                            postNodes.Add(node["post"]);
-                            var nodeUri = node["post"]["uri"]?.ToString();
-                            if (!string.IsNullOrEmpty(nodeUri)) allUris.Add(nodeUri);
-                            var nodeCid = node["post"]["cid"]?.ToString();
-                            if (!string.IsNullOrEmpty(nodeCid)) allCids.Add(nodeCid);
-                        }
-                        if (node["parent"] != null) extractPosts(node["parent"]);
-                        if (node["replies"] != null)
-                        {
-                            foreach (var reply in node["replies"]) extractPosts(reply);
-                        }
-                    };
-
                     var threadNode = jObject["thread"];
                     if (threadNode != null)
                     {
@@ -4921,196 +4905,8 @@ public class PostService : IPostService
                                 _logger.LogWarning(ex, "Background thread ingestion failed for {Uri}", uri);
                             }
                         });
-                    }
 
-                    extractPosts(threadNode);
-
-                    if (allUris.Any() || allCids.Any())
-                    {
-                        var allRkeys = allUris
-                            .Select(u => u.Split('/').LastOrDefault())
-                            .Where(rk => !string.IsNullOrEmpty(rk))
-                            .Cast<string>()
-                            .Distinct(StringComparer.OrdinalIgnoreCase)
-                            .ToList();
-
-                        // Match thread posts using the subject post identity, not only CID.
-                        var localPostRows = await _unitOfWork.Posts.Query()
-                            .Where(p =>
-                                (p.Uri != null && allUris.Contains(p.Uri)) ||
-                                (p.Cid != null && allCids.Contains(p.Cid)) ||
-                                (p.Tid != null && allRkeys.Contains(p.Tid)))
-                            .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid })
-                            .ToListAsync();
-
-                        var localPostsByUri = localPostRows
-                            .Where(p => !string.IsNullOrEmpty(p.Uri))
-                            .GroupBy(p => p.Uri!, StringComparer.OrdinalIgnoreCase)
-                            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
-                        var localPostsByCid = localPostRows
-                            .Where(p => !string.IsNullOrEmpty(p.Cid))
-                            .GroupBy(p => p.Cid!, StringComparer.OrdinalIgnoreCase)
-                            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
-                        var localPostsByTid = localPostRows
-                            .Where(p => !string.IsNullOrEmpty(p.Tid))
-                            .GroupBy(p => p.Tid!, StringComparer.OrdinalIgnoreCase)
-                            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
-
-                        if (localPostRows.Any())
-                        {
-                            var postIds = localPostRows.Select(p => p.Id).Distinct().ToList();
-                            
-                             // Get local interactions for ALL posts in the thread
-                             var localLikes = await _unitOfWork.Likes.Query()
-                                 .Where(l => postIds.Contains(l.PostId))
-                                 .GroupBy(l => l.PostId)
-                                 .ToDictionaryAsync(g => g.Key, g => g.Count());
- 
-                             var localReposts = await _unitOfWork.Reposts.Query()
-                                 .Where(r => postIds.Contains(r.PostId))
-                                 .GroupBy(r => r.PostId)
-                                 .ToDictionaryAsync(g => g.Key, g => g.Count());
-
-                            var localReplies = await _unitOfWork.Posts.Query()
-                                .Include(p => p.Author)
-                                .Include(p => p.PostMedia)
-                                .Include(p => p.LinkPreview)
-                                .Where(p => p.ReplyToPostId != null && postIds.Contains(p.ReplyToPostId.Value))
-                                .ToListAsync();
-
-                            var localRepliesCounts = localReplies.GroupBy(p => p.ReplyToPostId!.Value).ToDictionary(g => g.Key, g => g.Count());
-
-                            var localQuotesCounts = await _unitOfWork.Posts.Query()
-                                .Where(p => p.QuotePostId != null && postIds.Contains(p.QuotePostId.Value))
-                                .GroupBy(p => p.QuotePostId)
-                                .ToDictionaryAsync(g => g.Key!.Value, g => g.Count());
-
-                            Dictionary<Guid, string> userLikes = new();
-                            Dictionary<Guid, string> userReposts = new();
-                            HashSet<Guid> userBookmarks = new();
-
-                            if (viewerId.HasValue)
-                            {
-                                userLikes = await _unitOfWork.Likes.Query()
-                                    .Where(l => l.UserId == viewerId.Value && postIds.Contains(l.PostId))
-                                    .ToDictionaryAsync(l => l.PostId, l => l.Uri ?? "local");
-                                
-                                userReposts = await _unitOfWork.Reposts.Query()
-                                    .Where(r => r.UserId == viewerId.Value && postIds.Contains(r.PostId))
-                                    .ToDictionaryAsync(r => r.PostId, r => r.Uri ?? "local");
-
-                                var bookmarksList = await _unitOfWork.Bookmarks.Query()
-                                    .Where(b => b.UserId == viewerId.Value && postIds.Contains(b.PostId))
-                                    .Select(b => b.PostId)
-                                    .ToListAsync();
-                                userBookmarks = new HashSet<Guid>(bookmarksList);
-                            }
-
-                            // Mutate JTokens
-                            foreach (var postNode in postNodes)
-                            {
-                                Guid? pid = null;
-                                var nodeUri = postNode["uri"]?.ToString();
-                                var cid = postNode["cid"]?.ToString();
-                                var nodeRkey = nodeUri?.Split('/').LastOrDefault();
-
-                                if ((!string.IsNullOrEmpty(nodeUri) && localPostsByUri.TryGetValue(nodeUri, out var pidByUri) && (pid = pidByUri) != null) ||
-                                    (!string.IsNullOrEmpty(cid) && localPostsByCid.TryGetValue(cid, out var pidByCid) && (pid = pidByCid) != null) ||
-                                    (!string.IsNullOrEmpty(nodeRkey) && localPostsByTid.TryGetValue(nodeRkey, out var pidByTid) && (pid = pidByTid) != null))
-                                {
-                                    var matchedPostId = pid.Value;
-                                    if (localLikes.TryGetValue(matchedPostId, out var llCount))
-                                    {
-                                        var remoteLC = parseInt(postNode["likeCount"]);
-                                        postNode["likeCount"] = Math.Max(llCount, remoteLC);
-                                    }
-                                    if (localReposts.TryGetValue(matchedPostId, out var lrCount))
-                                    {
-                                        var remoteRC = parseInt(postNode["repostCount"]);
-                                        postNode["repostCount"] = Math.Max(lrCount, remoteRC);
-                                    }
-                                    if (localRepliesCounts.TryGetValue(matchedPostId, out var lrplCount))
-                                    {
-                                        var remoteRPC = parseInt(postNode["replyCount"]);
-                                        postNode["replyCount"] = Math.Max(lrplCount, remoteRPC);
-                                    }
-                                    if (localQuotesCounts.TryGetValue(matchedPostId, out var lqCount))
-                                    {
-                                        var remoteQC = parseInt(postNode["quoteCount"]);
-                                        postNode["quoteCount"] = Math.Max(lqCount, remoteQC);
-                                    }
-
-                                    if (viewerId.HasValue)
-                                    {
-                                        if (postNode["viewer"] == null) postNode["viewer"] = new Newtonsoft.Json.Linq.JObject();
-                                        
-                                        if (userLikes.TryGetValue(matchedPostId, out var lUri))
-                                            postNode["viewer"]["like"] = lUri;
-                                        
-                                        if (userReposts.TryGetValue(matchedPostId, out var rUri))
-                                            postNode["viewer"]["repost"] = rUri;
-                                            
-                                        if (userBookmarks.Contains(matchedPostId))
-                                            postNode["isBookmarked"] = true;
-                                    }
-                                }
-                            }
-
-                            // 5. Inject Local Replies that might not be on the remote server yet (already fetched above)
-                            if (localReplies.Any())
-                            {
-                                foreach (var threadWrapperNode in threadNodes)
-                                {
-                                    var postNodeForThisThread = threadWrapperNode["post"];
-                                    Guid? pid = null;
-                                    var threadUri = postNodeForThisThread?["uri"]?.ToString();
-                                    var cid = postNodeForThisThread?["cid"]?.ToString();
-                                    var threadRkey = threadUri?.Split('/').LastOrDefault();
-
-                                    if ((!string.IsNullOrEmpty(threadUri) && localPostsByUri.TryGetValue(threadUri, out var pidByUri) && (pid = pidByUri) != null) ||
-                                        (!string.IsNullOrEmpty(cid) && localPostsByCid.TryGetValue(cid, out var pidByCid) && (pid = pidByCid) != null) ||
-                                        (!string.IsNullOrEmpty(threadRkey) && localPostsByTid.TryGetValue(threadRkey, out var pidByTid) && (pid = pidByTid) != null))
-                                    {
-                                        var matchedPostId = pid.Value;
-                                        var repliesToThis = localReplies.Where(r => r.ReplyToPostId == matchedPostId).ToList();
-                                        if (repliesToThis.Any())
-                                        {
-                                            if (threadWrapperNode["replies"] == null) threadWrapperNode["replies"] = new Newtonsoft.Json.Linq.JArray();
-                                            var existingReplyUris = threadWrapperNode["replies"].Select(r => r["post"]?["uri"]?.ToString()).Where(u => u != null).ToHashSet();
-
-                                            foreach (var lr in repliesToThis)
-                                            {
-                                                if (!existingReplyUris.Contains(lr.Uri))
-                                                {
-                                                    var lrDto = MapToDto(lr);
-                                                    var lrEnriched = (await EnrichAndFilterPostsAsync(new List<PostDto> { lrDto }, viewerId ?? Guid.Empty)).First();
-                                                    
-                                                    var serializerSettings = new Newtonsoft.Json.JsonSerializerSettings 
-                                                    { 
-                                                        ContractResolver = new Newtonsoft.Json.Serialization.CamelCasePropertyNamesContractResolver() 
-                                                    };
-                                                    var lrJson = Newtonsoft.Json.Linq.JObject.FromObject(lrEnriched, Newtonsoft.Json.JsonSerializer.Create(serializerSettings));
-                                                    var parentUriForLr = postNodeForThisThread?["uri"]?.ToString();
-                                                    if (!string.IsNullOrEmpty(parentUriForLr))
-                                                    {
-                                                        lrJson["replyToPostId"] = parentUriForLr;
-                                                    }
-
-                                                    var newNode = new Newtonsoft.Json.Linq.JObject
-                                                    {
-                                                        ["post"] = lrJson,
-                                                        ["@type"] = "app.bsky.feed.defs#threadViewPost"
-                                                    };
-                                                    ((Newtonsoft.Json.Linq.JArray)threadWrapperNode["replies"]).Add(newNode);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            int parseInt(Newtonsoft.Json.Linq.JToken t) => t != null && int.TryParse(t.ToString(), out int v) ? v : 0;
-                        }
+                        await InjectLocalInteractionsIntoThreadAsync(threadNode, viewerId, includeLocalReplies: true);
                     }
 
                     // [NEW] Balanced truncation: prioritizes top-level replies (up to 'take'), then limited nesting
@@ -5171,6 +4967,248 @@ public class PostService : IPostService
         {
             _logger.LogError(ex, "Error getting post thread: {Uri}", uri);
             return null;
+        }
+    }
+
+    private async Task InjectLocalInteractionsIntoThreadAsync(Newtonsoft.Json.Linq.JToken threadNode, Guid? viewerId, bool includeLocalReplies)
+    {
+        if (threadNode == null) return;
+
+        var allCids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var allUris = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var postNodes = new List<Newtonsoft.Json.Linq.JToken>();
+        var threadNodes = new List<Newtonsoft.Json.Linq.JToken>();
+
+        void ExtractPosts(Newtonsoft.Json.Linq.JToken? node)
+        {
+            if (node == null) return;
+            if (node["post"] != null)
+            {
+                threadNodes.Add(node);
+                postNodes.Add(node["post"]!);
+                var nodeUri = node["post"]!["uri"]?.ToString();
+                if (!string.IsNullOrEmpty(nodeUri)) allUris.Add(nodeUri);
+                var nodeCid = node["post"]!["cid"]?.ToString();
+                if (!string.IsNullOrEmpty(nodeCid)) allCids.Add(nodeCid);
+            }
+            if (node["parent"] != null) ExtractPosts(node["parent"]);
+            if (node["replies"] != null)
+            {
+                foreach (var reply in node["replies"]!) ExtractPosts(reply);
+            }
+        }
+
+        ExtractPosts(threadNode);
+        if (!allUris.Any() && !allCids.Any()) return;
+
+        var allRkeys = allUris
+            .Select(u => u.Split('/').LastOrDefault())
+            .Where(rk => !string.IsNullOrEmpty(rk))
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var localPostRows = await _unitOfWork.Posts.Query()
+            .AsNoTracking()
+            .Where(p =>
+                (p.Uri != null && allUris.Contains(p.Uri)) ||
+                (p.Cid != null && allCids.Contains(p.Cid)) ||
+                (p.Tid != null && allRkeys.Contains(p.Tid)))
+            .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid, p.BookmarksCount })
+            .ToListAsync();
+
+        if (!localPostRows.Any()) return;
+
+        var localPostsByUri = localPostRows
+            .Where(p => !string.IsNullOrEmpty(p.Uri))
+            .GroupBy(p => p.Uri!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
+        var localPostsByCid = localPostRows
+            .Where(p => !string.IsNullOrEmpty(p.Cid))
+            .GroupBy(p => p.Cid!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
+        var localPostsByTid = localPostRows
+            .Where(p => !string.IsNullOrEmpty(p.Tid))
+            .GroupBy(p => p.Tid!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
+        var localBookmarkColumnByPostId = localPostRows
+            .GroupBy(p => p.Id)
+            .ToDictionary(g => g.Key, g => g.First().BookmarksCount);
+
+        var postIds = localPostRows.Select(p => p.Id).Distinct().ToList();
+
+        var localLikes = await _unitOfWork.Likes.Query()
+            .AsNoTracking()
+            .Where(l => postIds.Contains(l.PostId))
+            .GroupBy(l => l.PostId)
+            .ToDictionaryAsync(g => g.Key, g => g.Count());
+
+        var localReposts = await _unitOfWork.Reposts.Query()
+            .AsNoTracking()
+            .Where(r => postIds.Contains(r.PostId))
+            .GroupBy(r => r.PostId)
+            .ToDictionaryAsync(g => g.Key, g => g.Count());
+
+        var localBookmarks = await _unitOfWork.Bookmarks.Query()
+            .AsNoTracking()
+            .Where(b => postIds.Contains(b.PostId))
+            .GroupBy(b => b.PostId)
+            .ToDictionaryAsync(g => g.Key, g => g.Count());
+
+        var localQuotesCounts = await _unitOfWork.Posts.Query()
+            .AsNoTracking()
+            .Where(p => p.QuotePostId != null && postIds.Contains(p.QuotePostId.Value))
+            .GroupBy(p => p.QuotePostId)
+            .ToDictionaryAsync(g => g.Key!.Value, g => g.Count());
+
+        var localReplies = includeLocalReplies
+            ? await _unitOfWork.Posts.Query()
+                .Include(p => p.Author)
+                .Include(p => p.PostMedia)
+                .Include(p => p.LinkPreview)
+                .Where(p => p.ReplyToPostId != null && postIds.Contains(p.ReplyToPostId.Value))
+                .ToListAsync()
+            : new List<Post>();
+
+        var localRepliesCounts = includeLocalReplies
+            ? localReplies.GroupBy(p => p.ReplyToPostId!.Value).ToDictionary(g => g.Key, g => g.Count())
+            : await _unitOfWork.Posts.Query()
+                .AsNoTracking()
+                .Where(p => p.ReplyToPostId != null && postIds.Contains(p.ReplyToPostId.Value))
+                .GroupBy(p => p.ReplyToPostId!.Value)
+                .ToDictionaryAsync(g => g.Key, g => g.Count());
+
+        Dictionary<Guid, string> userLikes = new();
+        Dictionary<Guid, string> userReposts = new();
+        HashSet<Guid> userBookmarks = new();
+
+        if (viewerId.HasValue && viewerId.Value != Guid.Empty)
+        {
+            userLikes = await _unitOfWork.Likes.Query()
+                .AsNoTracking()
+                .Where(l => l.UserId == viewerId.Value && postIds.Contains(l.PostId))
+                .ToDictionaryAsync(l => l.PostId, l => l.Uri ?? "local");
+
+            userReposts = await _unitOfWork.Reposts.Query()
+                .AsNoTracking()
+                .Where(r => r.UserId == viewerId.Value && postIds.Contains(r.PostId))
+                .ToDictionaryAsync(r => r.PostId, r => r.Uri ?? "local");
+
+            var bookmarksList = await _unitOfWork.Bookmarks.Query()
+                .AsNoTracking()
+                .Where(b => b.UserId == viewerId.Value && postIds.Contains(b.PostId))
+                .Select(b => b.PostId)
+                .ToListAsync();
+            userBookmarks = new HashSet<Guid>(bookmarksList);
+        }
+
+        static int ParseIntToken(Newtonsoft.Json.Linq.JToken? t) =>
+            t != null && int.TryParse(t.ToString(), out int v) ? v : 0;
+
+        foreach (var postNode in postNodes)
+        {
+            Guid? pid = null;
+            var nodeUri = postNode["uri"]?.ToString();
+            var cid = postNode["cid"]?.ToString();
+            var nodeRkey = nodeUri?.Split('/').LastOrDefault();
+
+            if ((!string.IsNullOrEmpty(nodeUri) && localPostsByUri.TryGetValue(nodeUri, out var pidByUri) && (pid = pidByUri) != null) ||
+                (!string.IsNullOrEmpty(cid) && localPostsByCid.TryGetValue(cid, out var pidByCid) && (pid = pidByCid) != null) ||
+                (!string.IsNullOrEmpty(nodeRkey) && localPostsByTid.TryGetValue(nodeRkey, out var pidByTid) && (pid = pidByTid) != null))
+            {
+                var matchedPostId = pid.Value;
+                if (localLikes.TryGetValue(matchedPostId, out var llCount))
+                {
+                    postNode["likeCount"] = Math.Max(llCount, ParseIntToken(postNode["likeCount"]));
+                }
+                if (localReposts.TryGetValue(matchedPostId, out var lrCount))
+                {
+                    postNode["repostCount"] = Math.Max(lrCount, ParseIntToken(postNode["repostCount"]));
+                }
+                if (localRepliesCounts.TryGetValue(matchedPostId, out var lrplCount))
+                {
+                    postNode["replyCount"] = Math.Max(lrplCount, ParseIntToken(postNode["replyCount"]));
+                }
+                if (localQuotesCounts.TryGetValue(matchedPostId, out var lqCount))
+                {
+                    postNode["quoteCount"] = Math.Max(lqCount, ParseIntToken(postNode["quoteCount"]));
+                }
+
+                var bookmarkCountFromTable = localBookmarks.TryGetValue(matchedPostId, out var lbCount) ? lbCount : 0;
+                var bookmarkCountFromCol = localBookmarkColumnByPostId.TryGetValue(matchedPostId, out var colCount) ? colCount : 0;
+                var remoteBookmarkCount = ParseIntToken(postNode["bookmarksCount"]);
+                var effectiveBookmarkCount = Math.Max(Math.Max(bookmarkCountFromTable, bookmarkCountFromCol), remoteBookmarkCount);
+                if (effectiveBookmarkCount > 0)
+                {
+                    postNode["bookmarksCount"] = effectiveBookmarkCount;
+                }
+
+                if (viewerId.HasValue && viewerId.Value != Guid.Empty)
+                {
+                    if (postNode["viewer"] == null) postNode["viewer"] = new Newtonsoft.Json.Linq.JObject();
+
+                    if (userLikes.TryGetValue(matchedPostId, out var lUri))
+                        postNode["viewer"]!["like"] = lUri;
+
+                    if (userReposts.TryGetValue(matchedPostId, out var rUri))
+                        postNode["viewer"]!["repost"] = rUri;
+
+                    if (userBookmarks.Contains(matchedPostId))
+                        postNode["isBookmarked"] = true;
+                }
+            }
+        }
+
+        if (includeLocalReplies && localReplies.Any())
+        {
+            foreach (var threadWrapperNode in threadNodes)
+            {
+                var postNodeForThisThread = threadWrapperNode["post"];
+                Guid? pid = null;
+                var threadUri = postNodeForThisThread?["uri"]?.ToString();
+                var cid = postNodeForThisThread?["cid"]?.ToString();
+                var threadRkey = threadUri?.Split('/').LastOrDefault();
+
+                if ((!string.IsNullOrEmpty(threadUri) && localPostsByUri.TryGetValue(threadUri, out var pidByUri) && (pid = pidByUri) != null) ||
+                    (!string.IsNullOrEmpty(cid) && localPostsByCid.TryGetValue(cid, out var pidByCid) && (pid = pidByCid) != null) ||
+                    (!string.IsNullOrEmpty(threadRkey) && localPostsByTid.TryGetValue(threadRkey, out var pidByTid) && (pid = pidByTid) != null))
+                {
+                    var matchedPostId = pid.Value;
+                    var repliesToThis = localReplies.Where(r => r.ReplyToPostId == matchedPostId).ToList();
+                    if (repliesToThis.Any())
+                    {
+                        if (threadWrapperNode["replies"] == null) threadWrapperNode["replies"] = new Newtonsoft.Json.Linq.JArray();
+                        var existingReplyUris = threadWrapperNode["replies"]!.Select(r => r["post"]?["uri"]?.ToString()).Where(u => u != null).ToHashSet();
+
+                        foreach (var lr in repliesToThis)
+                        {
+                            if (!existingReplyUris.Contains(lr.Uri))
+                            {
+                                var lrDto = MapToDto(lr);
+                                var lrEnriched = (await EnrichAndFilterPostsAsync(new List<PostDto> { lrDto }, viewerId ?? Guid.Empty)).First();
+
+                                var serializerSettings = new Newtonsoft.Json.JsonSerializerSettings
+                                {
+                                    ContractResolver = new Newtonsoft.Json.Serialization.CamelCasePropertyNamesContractResolver()
+                                };
+                                var lrJson = Newtonsoft.Json.Linq.JObject.FromObject(lrEnriched, Newtonsoft.Json.JsonSerializer.Create(serializerSettings));
+                                var parentUriForLr = postNodeForThisThread?["uri"]?.ToString();
+                                if (!string.IsNullOrEmpty(parentUriForLr))
+                                {
+                                    lrJson["replyToPostId"] = parentUriForLr;
+                                }
+
+                                var newNode = new Newtonsoft.Json.Linq.JObject
+                                {
+                                    ["post"] = lrJson,
+                                    ["@type"] = "app.bsky.feed.defs#threadViewPost"
+                                };
+                                ((Newtonsoft.Json.Linq.JArray)threadWrapperNode["replies"]!).Add(newNode);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -7335,7 +7373,7 @@ public class PostService : IPostService
                 (b.Tid != null && rkeys.Contains(b.Tid)) ||
                 (b.Post != null && b.Post.Uri != null && loweredUris.Contains(b.Post.Uri))
             ))
-            .Select(b => new { b.PostId, Uri = b.Post != null ? b.Post.Uri : null, Tid = b.Tid })
+            .Select(b => new { b.PostId, Uri = b.Post != null ? b.Post.Uri : null, Tid = b.Tid, PostTid = b.Post != null ? b.Post.Tid : null })
             .ToListAsync();
 
         var likeByUri = likes
@@ -7367,8 +7405,9 @@ public class PostService : IPostService
             .Select(x => x.Uri!.ToLowerInvariant())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var bookmarkedTids = bookmarks
-            .Where(x => !string.IsNullOrWhiteSpace(x.Tid))
-            .Select(x => x.Tid!.ToLowerInvariant())
+            .SelectMany(x => new[] { x.Tid, x.PostTid })
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => t!.ToLowerInvariant())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var bookmarkedPostIds = bookmarks
             .Select(x => x.PostId)

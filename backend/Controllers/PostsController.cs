@@ -303,6 +303,18 @@ public class PostsController : ControllerBase
             var currentUserIdString = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
             Guid? viewerId = Guid.TryParse(currentUserIdString, out var cid) ? cid : null;
 
+            // Fast-path: for non-local AT-URIs, fetch thread directly without running redundant
+            // GetPostByTidAsync -> GetPostByIdAsync -> EnrichAndFilterPostsAsync remote round-trips.
+            if (identifier.StartsWith("at://", StringComparison.OrdinalIgnoreCase) &&
+                !identifier.StartsWith("at://local/", StringComparison.OrdinalIgnoreCase))
+            {
+                var directThread = await _postService.GetPostThreadAsync(identifier, depth, parentHeight, viewerId, take);
+                if (directThread != null)
+                {
+                    return Ok(directThread);
+                }
+            }
+
             PostDto? post = null;
             if (Guid.TryParse(identifier, out var guidTaskId))
             {

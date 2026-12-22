@@ -76,26 +76,237 @@ export const applyInteractionStatuses = (posts: Post[], statuses: InteractionSta
 
 // In-memory cache for interaction statuses: URI -> { status: InteractionStatus, expiresAt: number }
 const statusCache = new Map<string, { status: InteractionStatus; expiresAt: number }>();
+const localStatusCache = new Map<string, { status: InteractionStatus; expiresAt: number }>();
+const remoteStatusCache = new Map<string, { status: InteractionStatus; expiresAt: number }>();
 // In-flight request deduplication map: URI -> Promise<InteractionStatus | null>
 const inFlightRequests = new Map<string, Promise<InteractionStatus | null>>();
+const localInFlightRequests = new Map<string, Promise<InteractionStatus | null>>();
+const remoteInFlightRequests = new Map<string, Promise<InteractionStatus | null>>();
 
 const CACHE_TTL_MS = 30000; // 30 seconds TTL
 
-export const updateCachedInteractionStatus = (uri: string, patch: Partial<InteractionStatus>) => {
-    const key = normalizeUri(uri);
-    if (!key) return;
-    const existing = statusCache.get(key);
+const applyPatchToCache = (
+    cache: Map<string, { status: InteractionStatus; expiresAt: number }>,
+    key: string,
+    uri: string,
+    patch: Partial<InteractionStatus>,
+    createIfMissing = false
+) => {
+    const existing = cache.get(key);
     if (existing) {
-        statusCache.set(key, {
+        cache.set(key, {
             status: { ...existing.status, ...patch },
+            expiresAt: Date.now() + CACHE_TTL_MS
+        });
+    } else if (createIfMissing) {
+        const parts = uri.split('/');
+        const rkey = parts[parts.length - 1] || null;
+        cache.set(key, {
+            status: {
+                uri,
+                tid: rkey,
+                isLiked: patch.isLiked ?? false,
+                isReposted: patch.isReposted ?? false,
+                isBookmarked: patch.isBookmarked ?? false,
+                bookmarksCount: patch.bookmarksCount,
+                likeUri: patch.likeUri,
+                repostUri: patch.repostUri,
+            },
             expiresAt: Date.now() + CACHE_TTL_MS
         });
     }
 };
 
+export const updateCachedInteractionStatus = (uri: string, patch: Partial<InteractionStatus>) => {
+    const key = normalizeUri(uri);
+    if (!key) return;
+    const isBookmarkPatch = patch.isBookmarked !== undefined;
+    applyPatchToCache(statusCache, key, uri, patch, isBookmarkPatch);
+    applyPatchToCache(localStatusCache, key, uri, patch, isBookmarkPatch);
+    applyPatchToCache(remoteStatusCache, key, uri, patch, false);
+};
+
 export const clearInteractionStatusCache = () => {
     statusCache.clear();
+    localStatusCache.clear();
+    remoteStatusCache.clear();
     inFlightRequests.clear();
+    localInFlightRequests.clear();
+    remoteInFlightRequests.clear();
+};
+
+/**
+ * Fast local-DB-only interaction status fetch (bookmarks, local likes/reposts).
+ * Never blocks on remote Bluesky AppView HTTP requests.
+ */
+export const fetchLocalInteractionStatuses = async (uris: string[]): Promise<InteractionStatus[]> => {
+    if (uris.length === 0) return [];
+
+    const normalizedUnique = Array.from(new Set(uris.map(normalizeUri).filter(Boolean)));
+    if (normalizedUnique.length === 0) return [];
+
+    const now = Date.now();
+    const results: InteractionStatus[] = [];
+    const missingUris: string[] = [];
+    const waitingPromises: Promise<InteractionStatus | null>[] = [];
+
+    for (const key of normalizedUnique) {
+        const cached = localStatusCache.get(key);
+        if (cached && cached.expiresAt > now) {
+            results.push(cached.status);
+            continue;
+        }
+        const inFlight = localInFlightRequests.get(key);
+        if (inFlight) {
+            waitingPromises.push(inFlight);
+            continue;
+        }
+        missingUris.push(key);
+    }
+
+    if (missingUris.length > 0) {
+        let resolveBatch!: (map: Map<string, InteractionStatus>) => void;
+        const batchPromise = new Promise<Map<string, InteractionStatus>>((res) => {
+            resolveBatch = res;
+        });
+
+        missingUris.forEach((key) => {
+            const itemPromise = batchPromise.then((map) => map.get(key) || null);
+            localInFlightRequests.set(key, itemPromise);
+        });
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        const token = localStorage.getItem('token');
+        const authHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) authHeaders['Authorization'] = `Bearer ${token}`;
+
+        try {
+            const response = await fetch(`${API_BASE_URL}/posts/interactions/status`, {
+                method: 'POST',
+                headers: authHeaders,
+                body: JSON.stringify({ uris: missingUris }),
+                credentials: 'include',
+                signal: controller.signal
+            });
+            clearTimeout(timeoutId);
+
+            const items: InteractionStatus[] = response.ok ? await response.json() : [];
+            const batchMap = new Map<string, InteractionStatus>();
+            const expiresAt = Date.now() + CACHE_TTL_MS;
+
+            for (const s of items) {
+                const k = normalizeUri(s.uri);
+                if (!k) continue;
+                batchMap.set(k, s);
+                localStatusCache.set(k, { status: s, expiresAt });
+                results.push(s);
+            }
+            resolveBatch(batchMap);
+        } catch (e) {
+            clearTimeout(timeoutId);
+            console.warn('[postHydrator] LocalDB status check failed or timed out:', e);
+            resolveBatch(new Map());
+        } finally {
+            missingUris.forEach((key) => localInFlightRequests.delete(key));
+        }
+    }
+
+    if (waitingPromises.length > 0) {
+        const awaited = await Promise.all(waitingPromises);
+        for (const item of awaited) {
+            if (item) results.push(item);
+        }
+    }
+
+    return results;
+};
+
+/**
+ * Remote Bluesky AppView viewer-state fetch (native likes/reposts).
+ * Runs independently so it never delays local bookmark hydration.
+ */
+export const fetchRemoteViewerStates = async (uris: string[]): Promise<InteractionStatus[]> => {
+    const remoteUris = Array.from(
+        new Set(uris.map(normalizeUri).filter((u) => u.startsWith('at://') && !u.includes('local')))
+    );
+    if (remoteUris.length === 0) return [];
+
+    const now = Date.now();
+    const results: InteractionStatus[] = [];
+    const missingUris: string[] = [];
+    const waitingPromises: Promise<InteractionStatus | null>[] = [];
+
+    for (const key of remoteUris) {
+        const cached = remoteStatusCache.get(key);
+        if (cached && cached.expiresAt > now) {
+            results.push(cached.status);
+            continue;
+        }
+        const inFlight = remoteInFlightRequests.get(key);
+        if (inFlight) {
+            waitingPromises.push(inFlight);
+            continue;
+        }
+        missingUris.push(key);
+    }
+
+    if (missingUris.length > 0) {
+        let resolveBatch!: (map: Map<string, InteractionStatus>) => void;
+        const batchPromise = new Promise<Map<string, InteractionStatus>>((res) => {
+            resolveBatch = res;
+        });
+
+        missingUris.forEach((key) => {
+            const itemPromise = batchPromise.then((map) => map.get(key) || null);
+            remoteInFlightRequests.set(key, itemPromise);
+        });
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        const token = localStorage.getItem('token');
+        const authHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) authHeaders['Authorization'] = `Bearer ${token}`;
+
+        try {
+            const response = await fetch(`${API_BASE_URL}/posts/interactions/viewer-state`, {
+                method: 'POST',
+                headers: authHeaders,
+                body: JSON.stringify({ uris: missingUris }),
+                credentials: 'include',
+                signal: controller.signal
+            });
+            clearTimeout(timeoutId);
+
+            const items: InteractionStatus[] = response.ok ? await response.json() : [];
+            const batchMap = new Map<string, InteractionStatus>();
+            const expiresAt = Date.now() + CACHE_TTL_MS;
+
+            for (const s of items) {
+                const k = normalizeUri(s.uri);
+                if (!k) continue;
+                batchMap.set(k, s);
+                remoteStatusCache.set(k, { status: s, expiresAt });
+                results.push(s);
+            }
+            resolveBatch(batchMap);
+        } catch (e) {
+            clearTimeout(timeoutId);
+            console.warn('[postHydrator] AppView status check failed or timed out:', e);
+            resolveBatch(new Map());
+        } finally {
+            missingUris.forEach((key) => remoteInFlightRequests.delete(key));
+        }
+    }
+
+    if (waitingPromises.length > 0) {
+        const awaited = await Promise.all(waitingPromises);
+        for (const item of awaited) {
+            if (item) results.push(item);
+        }
+    }
+
+    return results;
 };
 
 export const fetchInteractionStatuses = async (uris: string[]): Promise<InteractionStatus[]> => {

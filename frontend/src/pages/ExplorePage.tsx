@@ -18,6 +18,8 @@ import { openMobileMenu } from '../redux/slices/modalsSlice';
 import { fetchTrending, fetchInterestsList } from '../redux/slices/trendingSlice';
 import { fetchSelectedInterests } from '../redux/slices/userSlice';
 import { fetchTrendingFeeds, pinFeed, unpinFeed, fetchSubscribedFeeds, fetchFeedPostsStreaming } from '../redux/slices/feedsSlice';
+import { hydrateInteractionsAsync } from '../redux/slices/postsSlice';
+import { mapAtProtoPostToPost } from '../utils/postMapper';
 import PostCard from '../components/feed/PostCard';
 import PostSkeleton from '../components/feed/PostSkeleton';
 import SuggestedUsersForExplore from '../components/explore/SuggestedUsersForExplore';
@@ -288,6 +290,7 @@ const FEATURED_EXPLORE_FEEDS = [
 
 const ExploreFeedBlock: React.FC<{ feed: typeof FEATURED_EXPLORE_FEEDS[0] }> = ({ feed }) => {
     const navigate = useNavigate();
+    const dispatch = useAppDispatch();
     const [posts, setPosts] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
 
@@ -300,14 +303,18 @@ const ExploreFeedBlock: React.FC<{ feed: typeof FEATURED_EXPLORE_FEEDS[0] }> = (
             .then((res: any) => {
                 if (!isMounted) return;
                 const fetched = res.data?.posts || res.posts || [];
-                setPosts(fetched.slice(0, 8));
+                const mapped = fetched.slice(0, 8).map((p: any) => mapAtProtoPostToPost(p));
+                setPosts(mapped);
+                if (mapped.length > 0) {
+                    dispatch((hydrateInteractionsAsync as any)(mapped));
+                }
             })
             .catch(() => {})
             .finally(() => {
                 if (isMounted) setLoading(false);
             });
         return () => { isMounted = false; };
-    }, [feed.uri]);
+    }, [feed.uri, dispatch]);
 
     // Do not preshow title during loading; show skeleton block
     if (loading) {

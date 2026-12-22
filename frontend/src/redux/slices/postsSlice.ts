@@ -3,7 +3,13 @@ import { PostsState, Post } from '../../types';
 import { matchesPost } from '../../utils/postUtils';
 import { API_BASE_URL } from '../../constants';
 import { mapAtProtoPostToPost } from '../../utils/postMapper';
-import { fetchInteractionStatuses, updateCachedInteractionStatus } from '../../utils/postHydrator';
+import {
+    fetchInteractionStatuses,
+    fetchLocalInteractionStatuses,
+    fetchRemoteViewerStates,
+    updateCachedInteractionStatus,
+    InteractionStatus
+} from '../../utils/postHydrator';
 import { showToast } from './toastSlice';
 
 const initialState: PostsState = {
@@ -155,12 +161,18 @@ const dedupePostsByIdentity = (posts: Post[]): Post[] => {
 };
 
 
-const updateInteractionTruth = (state: PostsState, post: Post) => {
+const updateInteractionTruth = (state: PostsState, post: Post, authoritative = false) => {
     if (!post) return;
     
     // 1. Identify all potential keys for this post
     const keys = new Set<string>();
-    if (post.uri) keys.add(post.uri.toLowerCase());
+    if (post.uri) {
+        keys.add(post.uri.toLowerCase());
+        if (post.uri.startsWith('at://')) {
+            const uriRkey = post.uri.split('/').pop();
+            if (uriRkey) keys.add(uriRkey.toLowerCase());
+        }
+    }
     if (post.id) keys.add(post.id.toLowerCase());
     if (post.tid) keys.add(post.tid.toLowerCase());
     
@@ -202,11 +214,18 @@ const updateInteractionTruth = (state: PostsState, post: Post) => {
         if (post.repostsCount !== undefined && (post.repostsCount ?? 0) > (existing.repostsCount ?? 0)) existing.repostsCount = post.repostsCount;
         if (post.repliesCount !== undefined && (post.repliesCount ?? 0) > (existing.repliesCount ?? 0)) existing.repliesCount = post.repliesCount;
         if (post.quotesCount !== undefined && (post.quotesCount ?? 0) > (existing.quotesCount ?? 0)) existing.quotesCount = post.quotesCount;
-        if (post.bookmarksCount !== undefined && (post.bookmarksCount ?? 0) > (existing.bookmarksCount ?? 0)) existing.bookmarksCount = post.bookmarksCount;
-        
-        if (post.isLiked !== undefined) existing.isLiked = post.isLiked;
-        if (post.isReposted !== undefined) existing.isReposted = post.isReposted;
-        if (post.isBookmarked !== undefined) existing.isBookmarked = post.isBookmarked;
+        if (authoritative) {
+            if (post.bookmarksCount !== undefined) existing.bookmarksCount = post.bookmarksCount;
+            if (post.isLiked !== undefined) existing.isLiked = post.isLiked;
+            if (post.isReposted !== undefined) existing.isReposted = post.isReposted;
+            if (post.isBookmarked !== undefined) existing.isBookmarked = post.isBookmarked;
+        } else {
+            if (post.bookmarksCount !== undefined && (post.bookmarksCount ?? 0) > (existing.bookmarksCount ?? 0)) existing.bookmarksCount = post.bookmarksCount;
+            // Non-authoritative seeds (raw feeds/streams/remote viewer-state) must never downgrade confirmed true states
+            if (post.isLiked) existing.isLiked = true;
+            if (post.isReposted) existing.isReposted = true;
+            if (post.isBookmarked) existing.isBookmarked = true;
+        }
         
         // Update interaction settings
         if (post.replyRestriction !== undefined) existing.replyRestriction = post.replyRestriction;
@@ -250,7 +269,7 @@ const syncPostsWithTruth = (state: PostsState, posts: Post[]) => {
 
 export const fetchTimeline = createAsyncThunk(
     'posts/fetchTimeline',
-    async ({ skip = 0, take = 20, refresh = false }: { skip?: number; take?: number; cursor?: string; refresh?: boolean } = {}, { rejectWithValue }) => {
+    async ({ skip = 0, take = 20, refresh = false }: { skip?: number; take?: number; cursor?: string; refresh?: boolean } = {}, { rejectWithValue, dispatch }) => {
         try {
             const url = new URL(`${API_BASE_URL}/posts/timeline`);
             url.searchParams.set('skip', String(skip));
@@ -263,6 +282,9 @@ export const fetchTimeline = createAsyncThunk(
             if (!response.ok) return rejectWithValue('Failed to fetch timeline');
             const rawPosts = await response.json();
             const posts = rawPosts.map((p: any) => mapAtProtoPostToPost(p));
+            if (posts.length > 0) {
+                dispatch(hydrateInteractionsAsync(posts) as any);
+            }
             
             return { posts, skip, cursor: null };
         } catch (error: any) {
@@ -296,6 +318,14 @@ export const fetchTimelineStreaming = (
 
         const decoder = new TextDecoder();
         let buffer = '';
+        let pendingHydration: Post[] = [];
+
+        const flushHydration = () => {
+            if (pendingHydration.length === 0) return;
+            const batch = pendingHydration;
+            pendingHydration = [];
+            dispatch(hydrateInteractionsAsync(batch) as any);
+        };
 
         while (true) {
             const { done, value } = await reader.read();
@@ -312,11 +342,16 @@ export const fetchTimelineStreaming = (
                     const mapped = mapAtProtoPostToPost(postData);
                     onPostReceived(mapped);
                     dispatch(seedInteractionTruth([mapped]));
+                    pendingHydration.push(mapped);
+                    if (pendingHydration.length >= 10) {
+                        flushHydration();
+                    }
                 } catch (e) {
                     console.warn('[postsSlice] Timeline stream parse error:', e);
                 }
             }
         }
+        flushHydration();
         onComplete(null);
     } catch (e: any) {
         console.error('[postsSlice] fetchTimelineStreaming failed:', e);
@@ -386,6 +421,14 @@ export const fetchUserPostsStreaming = (
         const decoder = new TextDecoder();
         let buffer = '';
         let nextCursor: string | null = null;
+        let pendingHydration: Post[] = [];
+
+        const flushHydration = () => {
+            if (pendingHydration.length === 0) return;
+            const batch = pendingHydration;
+            pendingHydration = [];
+            dispatch(hydrateInteractionsAsync(batch) as any);
+        };
 
         while (true) {
             const { done, value } = await reader.read();
@@ -408,11 +451,16 @@ export const fetchUserPostsStreaming = (
                     onPostReceived(mapped);
                     // Ensure the post is seeded in global interaction truth for consistent Like/Repost behavior
                     dispatch(seedInteractionTruth([mapped]));
+                    pendingHydration.push(mapped);
+                    if (pendingHydration.length >= 10) {
+                        flushHydration();
+                    }
                 } catch (e) {
                     console.warn('[postsSlice] Error parsing NDJSON line:', e);
                 }
             }
         }
+        flushHydration();
         
         onComplete(nextCursor); 
     } catch (e: any) {
@@ -583,9 +631,25 @@ export const hydrateInteractionsAsync = createAsyncThunk(
         if (uris.length === 0) return [];
 
         try {
-            const statuses = await fetchInteractionStatuses(uris);
-            // We'll apply these via the extraReducer to update interactionTruth
-            return statuses;
+            // Fire local DB check and remote AppView check concurrently,
+            // dispatching local DB status (bookmarks, local likes/reposts) immediately without
+            // waiting for remote AppView HTTP requests.
+            const localPromise = fetchLocalInteractionStatuses(uris).then((localStatuses) => {
+                if (localStatuses.length > 0) {
+                    dispatch(applyLocalInteractionStatuses(localStatuses));
+                }
+                return localStatuses;
+            });
+
+            const remotePromise = fetchRemoteViewerStates(uris).then((remoteStatuses) => {
+                if (remoteStatuses.length > 0) {
+                    dispatch(applyRemoteViewerStates(remoteStatuses));
+                }
+                return remoteStatuses;
+            });
+
+            const [localStatuses] = await Promise.all([localPromise, remotePromise]);
+            return localStatuses;
         } catch (error) {
             console.error('[postsSlice] Failed background interaction hydration:', error);
             throw error;
@@ -692,7 +756,7 @@ export const updateInteractionSettings = createAsyncThunk(
 
 export const fetchPostsByTag = createAsyncThunk(
     'posts/fetchByTag',
-    async ({ tag, take = 20, skip = 0 }: { tag: string; take?: number; skip?: number; cursor?: string }, { rejectWithValue }) => {
+    async ({ tag, take = 20, skip = 0 }: { tag: string; take?: number; skip?: number; cursor?: string }, { rejectWithValue, dispatch }) => {
         try {
             const response = await fetch(
                 `${API_BASE_URL}/posts/tag/${encodeURIComponent(tag)}?take=${take}&skip=${skip}`,
@@ -701,6 +765,7 @@ export const fetchPostsByTag = createAsyncThunk(
             if (!response.ok) return rejectWithValue('Failed to fetch posts by tag');
             const rawPosts = await response.json();
             const posts = rawPosts.map((p: any) => mapAtProtoPostToPost(p));
+            if (posts.length > 0) dispatch(hydrateInteractionsAsync(posts) as any);
             return { posts, cursor: null };
         } catch (error: any) {
             return rejectWithValue(error.message);
@@ -710,7 +775,7 @@ export const fetchPostsByTag = createAsyncThunk(
 
 export const fetchPostsSearch = createAsyncThunk(
     'posts/fetchSearch',
-    async ({ query, skip = 0, take = 20, author, since, until, lang, domain, sort, hasImages, hasVideo, hasLinks }: { query: string; skip?: number; take?: number; cursor?: string; tab?: string; author?: string; since?: string; until?: string; lang?: string; domain?: string; sort?: string; hasImages?: boolean; hasVideo?: boolean; hasLinks?: boolean }, { rejectWithValue }) => {
+    async ({ query, skip = 0, take = 20, author, since, until, lang, domain, sort, hasImages, hasVideo, hasLinks }: { query: string; skip?: number; take?: number; cursor?: string; tab?: string; author?: string; since?: string; until?: string; lang?: string; domain?: string; sort?: string; hasImages?: boolean; hasVideo?: boolean; hasLinks?: boolean }, { rejectWithValue, dispatch }) => {
         try {
             const params = new URLSearchParams();
             params.set('q', query);
@@ -733,6 +798,7 @@ export const fetchPostsSearch = createAsyncThunk(
             if (!response.ok) return rejectWithValue('Failed to search posts');
             const rawPosts = await response.json();
             const posts = rawPosts.map((p: any) => mapAtProtoPostToPost(p));
+            if (posts.length > 0) dispatch(hydrateInteractionsAsync(posts) as any);
 
             return { posts, cursor: null };
         } catch (error: any) {
@@ -903,7 +969,13 @@ export const toggleBookmark = createAsyncThunk(
             
             if (!response.ok) return rejectWithValue('Failed to toggle bookmark');
             const data = await response.json();
-            return { uri: uri || postId, isBookmarked: data.isBookmarked, post: post };
+            if (identifier) {
+                updateCachedInteractionStatus(identifier, {
+                    isBookmarked: data.isBookmarked,
+                    bookmarksCount: data.bookmarksCount
+                });
+            }
+            return { uri: uri || postId, isBookmarked: data.isBookmarked, bookmarksCount: data.bookmarksCount, post: post };
         } catch (error: any) {
             return rejectWithValue(error.message);
         }
@@ -1118,6 +1190,45 @@ const postsSlice = createSlice({
         seedInteractionTruth: (state, action: PayloadAction<Post[]>) => {
             syncPostsWithTruth(state, action.payload);
         },
+        applyLocalInteractionStatuses: (state, action: PayloadAction<InteractionStatus[]>) => {
+            action.payload.forEach(status => {
+                const uriKey = status.uri?.toLowerCase();
+                const isMutating = Object.keys(state.actionLoading).some(
+                    k => state.actionLoading[k] && k.toLowerCase() === uriKey
+                );
+                if (isMutating) return;
+
+                const postUpdate: Partial<Post> = {
+                    uri: status.uri,
+                    tid: status.tid ?? undefined,
+                    isLiked: status.isLiked,
+                    isReposted: status.isReposted,
+                    isBookmarked: status.isBookmarked,
+                    bookmarksCount: status.bookmarksCount,
+                    viewer: {
+                        like: status.likeUri ?? undefined,
+                        repost: status.repostUri ?? undefined
+                    }
+                };
+                updateInteractionTruth(state, postUpdate as Post, true);
+            });
+        },
+        applyRemoteViewerStates: (state, action: PayloadAction<InteractionStatus[]>) => {
+            action.payload.forEach(status => {
+                // Remote AppView never tracks our local Bookmarks, so never pass isBookmarked or bookmarksCount here
+                const postUpdate: Partial<Post> = {
+                    uri: status.uri,
+                    tid: status.tid ?? undefined,
+                    isLiked: status.isLiked || undefined,
+                    isReposted: status.isReposted || undefined,
+                    viewer: {
+                        like: status.likeUri ?? undefined,
+                        repost: status.repostUri ?? undefined
+                    }
+                };
+                updateInteractionTruth(state, postUpdate as Post, false);
+            });
+        },
         clearSearchResults: (state: PostsState) => {
             state.searchPostsByTab = {};
             state.searchHasMoreByTab = {};
@@ -1208,23 +1319,9 @@ const postsSlice = createSlice({
 
     extraReducers: (builder) => {
         builder
-            .addCase(hydrateInteractionsAsync.fulfilled, (state, action) => {
-                const statuses = action.payload;
-                statuses.forEach(status => {
-                    // Create a dummy post object to reuse updateInteractionTruth logic
-                    const postUpdate: Partial<Post> = {
-                        uri: status.uri,
-                        isLiked: status.isLiked,
-                        isReposted: status.isReposted,
-                        isBookmarked: status.isBookmarked,
-                        bookmarksCount: status.bookmarksCount,
-                        viewer: {
-                            like: status.likeUri ?? undefined,
-                            repost: status.repostUri ?? undefined
-                        }
-                    };
-                    updateInteractionTruth(state, postUpdate as Post);
-                });
+            .addCase(hydrateInteractionsAsync.fulfilled, () => {
+                // Local DB and remote AppView updates are already dispatched immediately via
+                // applyLocalInteractionStatuses and applyRemoteViewerStates inside the thunk.
             })
             // Fetch Timeline
             .addCase(fetchTimeline.pending, (state: PostsState) => {
@@ -1768,32 +1865,29 @@ const postsSlice = createSlice({
             // toggleBookmark
             .addCase(toggleBookmark.pending, (state: PostsState, action) => {
                 const { post: actionPost } = action.meta.arg;
-                const actionUri = actionPost.uri!;
+                const actionUri = actionPost.uri || actionPost.id || actionPost.tid || '';
+                const truthKey = actionUri.toLowerCase();
                 state.actionLoading[actionUri] = true;
 
                 // Optimistic Update
-                const existingTruth = state.interactionTruth[actionUri];
-                state.interactionTruth[actionUri] = {
-                    ...existingTruth,
-                    isBookmarked: !existingTruth?.isBookmarked,
-                    bookmarksCount: existingTruth?.isBookmarked 
-                        ? Math.max(0, (existingTruth?.bookmarksCount || 0) - 1) 
-                        : (existingTruth?.bookmarksCount || 0) + 1
-                };
-                
-                // Broaden optimistic truth for bookmarks
-                const bPost = actionPost;
-                if (bPost) {
-                    if (bPost.uri) state.interactionTruth[bPost.uri] = state.interactionTruth[actionUri];
-                    if (bPost.id) state.interactionTruth[bPost.id] = state.interactionTruth[actionUri];
-                    if (bPost.tid) state.interactionTruth[bPost.tid] = state.interactionTruth[actionUri];
-                }
+                const existingTruth = state.interactionTruth[truthKey];
+                const wasBookmarked = existingTruth?.isBookmarked ?? actionPost.isBookmarked ?? false;
+                const nextBookmarked = !wasBookmarked;
+                const baseCount = existingTruth?.bookmarksCount ?? actionPost.bookmarksCount ?? 0;
+                const nextCount = wasBookmarked ? Math.max(0, baseCount - 1) : baseCount + 1;
+
+                updateInteractionTruth(state, {
+                    ...actionPost,
+                    isBookmarked: nextBookmarked,
+                    bookmarksCount: nextCount
+                }, true);
+
                 const updateInArray = (arr: Post[]) => {
                     arr.forEach(p => {
                         recursivelyUpdatePost(p, actionUri, (post) => {
-                            const wasBookmarked = post.isBookmarked;
-                            post.isBookmarked = !wasBookmarked;
-                            post.bookmarksCount = wasBookmarked ? Math.max(0, post.bookmarksCount - 1) : post.bookmarksCount + 1;
+                            const pWas = post.isBookmarked;
+                            post.isBookmarked = !pWas;
+                            post.bookmarksCount = pWas ? Math.max(0, post.bookmarksCount - 1) : post.bookmarksCount + 1;
                         }, state);
                     });
                 };
@@ -1805,19 +1899,21 @@ const postsSlice = createSlice({
             })
             .addCase(toggleBookmark.fulfilled, (state: PostsState, action: PayloadAction<{ uri: string, isBookmarked: boolean, post: Post, bookmarksCount?: number }>) => {
                 const actionUri = action.payload.uri;
+                const truthKey = actionUri.toLowerCase();
                 state.actionLoading[actionUri] = false;
                 
                 const serverIsBookmarked = action.payload.isBookmarked;
-                const existing = state.interactionTruth[actionUri];
+                const existing = state.interactionTruth[truthKey];
                 const shouldTrustServerCount = serverIsBookmarked === existing?.isBookmarked;
 
-                state.interactionTruth[actionUri] = {
-                    ...existing,
+                updateInteractionTruth(state, {
+                    ...action.payload.post,
+                    uri: actionUri,
                     isBookmarked: serverIsBookmarked,
                     bookmarksCount: (shouldTrustServerCount && action.payload.bookmarksCount !== undefined)
                         ? action.payload.bookmarksCount
-                        : existing?.bookmarksCount
-                };
+                        : (existing?.bookmarksCount ?? action.payload.post.bookmarksCount ?? 0)
+                }, true);
 
                 const updateInArray = (arr: Post[]) => {
                     arr.forEach(p => {
@@ -1841,17 +1937,19 @@ const postsSlice = createSlice({
             })
             .addCase(toggleBookmark.rejected, (state: PostsState, action) => {
                 const { post: actionPost } = action.meta.arg;
-                const actionUri = actionPost.uri!;
+                const actionUri = actionPost.uri || actionPost.id || actionPost.tid || '';
+                const truthKey = actionUri.toLowerCase();
                 state.actionLoading[actionUri] = false;
 
                 // Rollback global truth
-                state.interactionTruth[actionUri] = {
-                    ...state.interactionTruth[actionUri],
-                    isBookmarked: !state.interactionTruth[actionUri]?.isBookmarked,
-                    bookmarksCount: state.interactionTruth[actionUri]?.isBookmarked 
-                        ? Math.max(0, (state.interactionTruth[actionUri]?.bookmarksCount || 0) - 1) 
-                        : (state.interactionTruth[actionUri]?.bookmarksCount || 0) + 1
-                };
+                const existingTruth = state.interactionTruth[truthKey];
+                const currentlyBookmarked = existingTruth?.isBookmarked ?? false;
+                const currentCount = existingTruth?.bookmarksCount ?? 0;
+                updateInteractionTruth(state, {
+                    ...actionPost,
+                    isBookmarked: !currentlyBookmarked,
+                    bookmarksCount: currentlyBookmarked ? Math.max(0, currentCount - 1) : currentCount + 1
+                }, true);
 
                 // Rollback in arrays
                 const updateInArray = (arr: Post[]) => {
@@ -2392,7 +2490,7 @@ const postsSlice = createSlice({
 });
 
 
-export const { clearPosts, clearThreadPosts, updatePostStats, updateUserPostStatus, removePost, receiveNewPost, seedInteractionTruth, clearSearchResults, updateAuthorInPosts } = postsSlice.actions;
+export const { clearPosts, clearThreadPosts, updatePostStats, updateUserPostStatus, removePost, receiveNewPost, seedInteractionTruth, applyLocalInteractionStatuses, applyRemoteViewerStates, clearSearchResults, updateAuthorInPosts } = postsSlice.actions;
 
 
 export default postsSlice.reducer;

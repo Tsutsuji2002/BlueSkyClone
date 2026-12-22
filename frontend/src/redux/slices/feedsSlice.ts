@@ -532,6 +532,14 @@ export const fetchFeedPostsStreaming = (
         const decoder = new TextDecoder();
         let buffer = '';
         let postCount = 0;
+        let pendingHydration: Post[] = [];
+
+        const flushHydration = () => {
+            if (pendingHydration.length === 0) return;
+            const batch = pendingHydration;
+            pendingHydration = [];
+            dispatch((hydrateInteractionsAsync as any)(batch));
+        };
 
         while (true) {
             const { done, value } = await reader.read();
@@ -551,12 +559,17 @@ export const fetchFeedPostsStreaming = (
                     // Use plain action object to avoid feedsSlice forward-reference issue
                     dispatch({ type: 'feeds/appendStreamedPost', payload: { feedId, post: mapped } });
                     dispatch(seedInteractionTruth([mapped]));
+                    pendingHydration.push(mapped);
+                    if (pendingHydration.length >= 10) {
+                        flushHydration();
+                    }
                     postCount++;
                 } catch (e) {
                     console.warn('[feedsSlice] Feed stream parse error:', e);
                 }
             }
         }
+        flushHydration();
         
         console.log(`[feedsSlice] Stream completed for ${feedId}, received ${postCount} posts`);
         
