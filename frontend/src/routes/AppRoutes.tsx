@@ -51,6 +51,7 @@ const ContentSettingsPage = React.lazy(() => import('../pages/ContentSettingsPag
 const DiscussionSettingsPage = React.lazy(() => import('../pages/DiscussionSettingsPage'));
 const FollowingFeedSettingsPage = React.lazy(() => import('../pages/FollowingFeedSettingsPage'));
 const ExternalMediaPage = React.lazy(() => import('../pages/ExternalMediaPage'));
+const BetaFeaturesPage = React.lazy(() => import('../pages/BetaFeaturesPage'));
 
 // Moderation Pages
 const ModerationSettingsPage = React.lazy(() => import('../pages/ModerationSettingsPage'));
@@ -305,6 +306,11 @@ const AppRoutes: React.FC = () => {
                         </ProtectedRoute>
                     } />
                     <Route path="settings/chat" element={<Navigate to="/messages/settings" replace />} />
+                    <Route path="settings/beta-features" element={
+                        <ProtectedRoute>
+                            <BetaFeaturesPage />
+                        </ProtectedRoute>
+                    } />
                 </Route>
 
                 {/* Non-Layout Pages */}

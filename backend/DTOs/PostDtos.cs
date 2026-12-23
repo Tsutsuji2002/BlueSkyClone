@@ -42,6 +42,10 @@ public class PostDto
     public int RepliesCount { get; set; }
     public int QuotesCount { get; set; }
     public int BookmarksCount { get; set; }
+    /// <summary>
+    /// Private author-only view count. Always null when viewer is not the post author.
+    /// </summary>
+    public int? ViewCount { get; set; }
     public string? ReplyToPostId { get; set; }
     public string? ReplyToHandle { get; set; }
     public string? RootPostId { get; set; }
@@ -213,6 +217,10 @@ public class PostInteractionStatusDto
     public int RepliesCount { get; set; }
     public int QuotesCount { get; set; }
     public int BookmarksCount { get; set; }
+    /// <summary>
+    /// Private author-only view count. Always null when viewer is not the post author.
+    /// </summary>
+    public int? ViewCount { get; set; }
     public string? Cid { get; set; }
 }
 
@@ -235,6 +243,12 @@ public record InteractionSignal(
 public class SendInteractionsRequest
 {
     public List<InteractionSignal> Interactions { get; set; } = new();
+}
+
+public class TrackPostViewRequest
+{
+    public string? PostId { get; set; }
+    public string? Uri { get; set; }
 }
 
 

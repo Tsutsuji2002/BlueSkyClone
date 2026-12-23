@@ -33,6 +33,8 @@ public partial class Post
 
     public int BookmarksCount { get; set; } = 0;
 
+    public int ViewCount { get; set; } = 0;
+
     public string? ReplyRestriction { get; set; }
 
     public bool? AllowQuotes { get; set; }

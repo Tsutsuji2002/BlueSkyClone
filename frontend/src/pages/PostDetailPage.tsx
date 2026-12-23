@@ -64,6 +64,7 @@ import {
 import { BsPatchCheckFill } from 'react-icons/bs';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../utils/classNames';
+import api from '../utils/api';
 import { followUserAsync, unfollowUserAsync, muteUserAsync, unmuteUserAsync, blockUserAsync, unblockUserAsync } from '../redux/slices/userSlice';
 import {
     PostTranslateIcon,
@@ -296,7 +297,22 @@ const PostDetailPage: React.FC = () => {
 
     const [showDeleteConfirm, setShowDeleteConfirm] = React.useState(false);
     const [isInteractionModalOpen, setIsInteractionModalOpen] = React.useState(false);
+    const [showViewCountInfo, setShowViewCountInfo] = React.useState(false);
     const [isUnmuted, setIsUnmuted] = React.useState(false);
+    const trackedViewKeyRef = React.useRef<string | null>(null);
+
+    // Record a deduplicated view for author-only private post view counts
+    React.useEffect(() => {
+        if (!post?.id && !post?.uri) return;
+        const key = (post.uri || post.id).toLowerCase();
+        if (trackedViewKeyRef.current === key) return;
+        trackedViewKeyRef.current = key;
+
+        api.post('/posts/view', {
+            postId: post.id,
+            uri: post.uri
+        }).catch(() => {});
+    }, [post?.id, post?.uri]);
     const [isThreadMuted, setIsThreadMuted] = React.useState<boolean>(false);
     const [isPostHidden, setIsPostHidden] = React.useState<boolean>(false);
 
@@ -1146,8 +1162,8 @@ const PostDetailPage: React.FC = () => {
                 </div>
 
                 {/* Stats Row */}
-                {(((post.repostsCount || 0) > 0) || ((post.quotesCount || 0) > 0) || ((post.likesCount || 0) > 0) || ((post.bookmarksCount || 0) > 0)) && (
-                    <div className="flex items-center gap-4 border-t border-gray-200 dark:border-dark-border mt-3 py-2 text-[15px] leading-[20px] text-[#405168] dark:text-[#8798B0]">
+                {(((post.repostsCount || 0) > 0) || ((post.quotesCount || 0) > 0) || ((post.likesCount || 0) > 0) || ((post.bookmarksCount || 0) > 0) || (isOwnPost && settings?.enablePostViewCounts !== false && typeof post.viewCount === 'number')) && (
+                    <div className="flex flex-wrap items-center gap-4 border-t border-gray-200 dark:border-dark-border mt-3 py-2 text-[15px] leading-[20px] text-[#405168] dark:text-[#8798B0]">
                         {(post.repostsCount || 0) > 0 && (
                             <button 
                                 className="flex items-center gap-1 hover:underline group cursor-pointer"
@@ -1180,6 +1196,24 @@ const PostDetailPage: React.FC = () => {
                                 <span className="font-semibold text-gray-900 dark:text-white">{post.bookmarksCount}</span>
                                 <span className="lowercase">{(post.bookmarksCount === 1 && (i18n.language === 'en' || i18n.language?.startsWith('en-'))) ? 'save' : t('post.saves')}</span>
                             </div>
+                        )}
+                        {isOwnPost && settings?.enablePostViewCounts !== false && typeof post.viewCount === 'number' && (
+                            <button
+                                type="button"
+                                onClick={() => setShowViewCountInfo(true)}
+                                aria-label={t('post.view_count_title', 'Private post view counts')}
+                                className="flex items-center gap-1 hover:underline cursor-pointer"
+                            >
+                                <span className="font-semibold text-gray-900 dark:text-white">
+                                    {post.viewCount.toLocaleString()}
+                                </span>
+                                <span className="lowercase">
+                                    {post.viewCount === 1 && (i18n.language === 'en' || i18n.language?.startsWith('en-'))
+                                        ? t('post.view', 'view')
+                                        : t('post.views', 'views')}
+                                </span>
+                                <FiHelpCircle size={13} className="text-[#8798B0]" />
+                            </button>
                         )}
                     </div>
                 )}
@@ -1575,6 +1609,45 @@ const PostDetailPage: React.FC = () => {
                 confirmLabel={t('common.delete', { defaultValue: 'Delete' })}
                 variant="danger"
             />
+
+            {showViewCountInfo && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+                    onClick={() => setShowViewCountInfo(false)}
+                >
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={t('post.view_count_title', 'Private post view counts')}
+                        className="w-full max-w-[380px] rounded-2xl bg-white dark:bg-dark-surface border border-[#DCE2EA] dark:border-dark-border p-5 shadow-xl"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between mb-2">
+                            <h3 className="text-[17px] font-bold text-black dark:text-white">
+                                {t('post.view_count_title', 'Private post view counts')}
+                            </h3>
+                            <button
+                                type="button"
+                                aria-label="Close"
+                                onClick={() => setShowViewCountInfo(false)}
+                                className="p-1 rounded-full hover:bg-gray-100 dark:hover:bg-dark-bg text-[#526580] dark:text-dark-text-secondary"
+                            >
+                                <FiX size={18} />
+                            </button>
+                        </div>
+                        <p className="text-[14px] leading-[20px] text-[#405168] dark:text-dark-text-secondary mb-5">
+                            {t('post.view_count_desc', 'Only you can see view counts on your posts. Counts combine available Bluesky metrics with views recorded here and are never visible to other accounts.')}
+                        </p>
+                        <button
+                            type="button"
+                            onClick={() => setShowViewCountInfo(false)}
+                            className="w-full py-2.5 rounded-full bg-[#006AFF] text-white text-[14px] font-semibold hover:bg-[#005CE0] transition-colors"
+                        >
+                            {t('post.got_it', 'Got it')}
+                        </button>
+                    </div>
+                </div>
+            )}
 
             {currentUser && (
                 <PostInteractionSettingsModal

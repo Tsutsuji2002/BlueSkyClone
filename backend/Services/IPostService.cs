@@ -56,5 +56,9 @@ public interface IPostService
     /// Fire-and-forget: proxy interaction signals (seen, liked, reposted, etc.) to app.bsky.feed.sendInteractions on the user's PDS.
     /// </summary>
     Task SendInteractionsAsync(Guid userId, List<InteractionSignal> signals);
+    /// <summary>
+    /// Records a deduplicated post view (15-minute window per viewer+post) for author-only private view counts.
+    /// </summary>
+    Task TrackPostViewAsync(string viewerKey, Guid? viewerId, string? postId, string? uri, CancellationToken ct = default);
 }
 

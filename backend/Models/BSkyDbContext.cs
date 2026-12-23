@@ -397,6 +397,7 @@ public partial class BSkyDbContext : DbContext
                 .HasMaxLength(20)
                 .HasDefaultValue("anyone");
             entity.Property(e => e.RepostsCount).HasDefaultValue(0);
+            entity.Property(e => e.ViewCount).HasDefaultValue(0);
             entity.Property(e => e.Tid).HasMaxLength(20);
             entity.Property(e => e.Cid).HasMaxLength(100);
             entity.Property(e => e.Uri).HasMaxLength(450);
@@ -643,6 +644,7 @@ public partial class BSkyDbContext : DbContext
             entity.Property(e => e.LargerAltBadge).HasDefaultValue(false);
             entity.Property(e => e.SelectedInterests).HasColumnType("nvarchar(max)");
             entity.Property(e => e.NotificationPreferencesJson).HasColumnType("nvarchar(max)");
+            entity.Property(e => e.EnablePostViewCounts).HasDefaultValue(true);
             entity.Property(e => e.ShowReplies).HasDefaultValue(true);
             entity.Property(e => e.ShowReposts).HasDefaultValue(true);
             entity.Property(e => e.ShowQuotePosts).HasDefaultValue(true);

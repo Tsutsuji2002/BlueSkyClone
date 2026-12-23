@@ -476,6 +476,11 @@ BEGIN
     ALTER TABLE [UserSettings] ADD [NotificationPreferencesJson] nvarchar(max) NULL;
 END
 
+IF COL_LENGTH('UserSettings', 'EnablePostViewCounts') IS NULL
+BEGIN
+    ALTER TABLE [UserSettings] ADD [EnablePostViewCounts] bit NOT NULL DEFAULT 1;
+END
+
 -- Ensure Feeds have IsOfficial (top-priority: referenced by handshake on startup)
 IF COL_LENGTH('Feeds', 'IsOfficial') IS NULL
 BEGIN
@@ -551,6 +556,7 @@ IF COL_LENGTH('UserFollows', 'CreatedAt') IS NULL ALTER TABLE [UserFollows] ADD 
 
 IF COL_LENGTH('Posts', 'Tid') IS NULL ALTER TABLE [Posts] ADD [Tid] nvarchar(20) NULL;
 IF COL_LENGTH('Posts', 'Cid') IS NULL ALTER TABLE [Posts] ADD [Cid] nvarchar(100) NULL;
+IF COL_LENGTH('Posts', 'ViewCount') IS NULL ALTER TABLE [Posts] ADD [ViewCount] int NOT NULL DEFAULT 0;
 
 IF COL_LENGTH('Notifications', 'Tid') IS NULL ALTER TABLE [Notifications] ADD [Tid] nvarchar(20) NULL;
 IF COL_LENGTH('Notifications', 'CreatedAt') IS NULL ALTER TABLE [Notifications] ADD [CreatedAt] datetime2 NULL;
@@ -662,6 +668,11 @@ END
 IF COL_LENGTH('UserSettings', 'NotificationPreferencesJson') IS NULL
 BEGIN
     ALTER TABLE [UserSettings] ADD [NotificationPreferencesJson] nvarchar(max) NULL;
+END
+
+IF COL_LENGTH('UserSettings', 'EnablePostViewCounts') IS NULL
+BEGIN
+    ALTER TABLE [UserSettings] ADD [EnablePostViewCounts] bit NOT NULL DEFAULT 1;
 END
 ");
             logger.LogInformation("Verified muted word schema.");

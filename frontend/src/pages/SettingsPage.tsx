@@ -170,6 +170,21 @@ const SettingsPage: React.FC = () => {
             ),
         },
         {
+            id: 'beta-features',
+            label: t('settings.beta_features', 'Beta features'),
+            route: '/settings/beta-features',
+            icon: (
+                <svg fill="none" viewBox="0 0 24 24" width="20" height="20">
+                    <path
+                        fill="currentColor"
+                        fillRule="evenodd"
+                        clipRule="evenodd"
+                        d="M9 3a1 1 0 0 0 0 2h.5v4.142L4.29 17.48A2.5 2.5 0 0 0 6.41 21h11.18a2.5 2.5 0 0 0 2.12-3.52L14.5 9.142V5h.5a1 1 0 1 0 0-2H9Zm2.5 2h1v4.426a1 1 0 0 0 .152.53L18.014 18.54A.5.5 0 0 1 17.59 19H6.41a.5.5 0 0 1-.424-.76l5.362-8.584a1 1 0 0 0 .152-.53V5Z"
+                    />
+                </svg>
+            ),
+        },
+        {
             id: 'help',
             label: t('settings.help', 'Help'),
             route: '/support',

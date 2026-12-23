@@ -131,7 +131,8 @@ function normalizeSettings(raw: any): UserSettings {
         inAppNotifyLikesOfReposts: raw.inAppNotifyLikesOfReposts ?? raw.InAppNotifyLikesOfReposts ?? true,
         inAppNotifyRepostsOfReposts: raw.inAppNotifyRepostsOfReposts ?? raw.InAppNotifyRepostsOfReposts ?? true,
         inAppNotifyOthers: raw.inAppNotifyOthers ?? raw.InAppNotifyOthers ?? true,
-        notificationPreferences: raw.notificationPreferences ?? raw.NotificationPreferences ?? undefined
+        notificationPreferences: raw.notificationPreferences ?? raw.NotificationPreferences ?? undefined,
+        enablePostViewCounts: raw.enablePostViewCounts ?? raw.EnablePostViewCounts ?? true
     } as UserSettings;
 }
 

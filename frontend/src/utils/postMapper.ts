@@ -52,6 +52,7 @@ export const mapAtProtoPostToPost = (atPost: any, seen: Set<string> = new Set())
             imageUrls: atPost.imageUrls || images.map((img: any) => img.url),
             video: video,
             videoUrl: videoUrl,
+            viewCount: typeof atPost.viewCount === 'number' ? atPost.viewCount : undefined,
             isPinned: atPost.isPinned ?? (atPost.reason?.$type === 'app.bsky.feed.defs#reasonPin' ? true : undefined),
         } as Post;
     }
@@ -235,6 +236,7 @@ export const mapAtProtoPostToPost = (atPost: any, seen: Set<string> = new Set())
         repliesCount: atPost.replyCount ?? atPost.repliesCount ?? 0,
         quotesCount: atPost.quoteCount ?? atPost.quotesCount ?? 0,
         bookmarksCount: atPost.bookmarksCount ?? 0,
+        viewCount: typeof atPost.viewCount === 'number' ? atPost.viewCount : undefined,
         isLiked: !!atPost.viewer?.like,
         isReposted: !!atPost.viewer?.repost,
         isBookmarked: atPost.isBookmarked ?? false,

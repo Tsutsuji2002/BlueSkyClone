@@ -142,6 +142,8 @@ export interface UserSettings {
     defaultReplyRestriction?: string;
     defaultAllowQuotes?: boolean;
     notificationPreferences?: Record<string, NotificationPreferenceEntry>;
+    // Beta features
+    enablePostViewCounts?: boolean;
 }
 
 export interface NotificationPreferenceEntry {
@@ -210,6 +212,7 @@ export interface Post {
     bookmarksCount: number;
     repliesCount: number;
     quotesCount: number;
+    viewCount?: number;
     isLiked?: boolean; isReposted?: boolean;
     likeUri?: string;
     isBookmarked?: boolean;

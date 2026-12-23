@@ -172,7 +172,8 @@ public record UserSettingDto(
     bool? ShowSampleSavedFeeds = null,
     [property: JsonPropertyName("enabledMediaProviders")] System.Text.Json.JsonElement? EnabledMediaProviders = null,
     [property: JsonPropertyName("selectedInterests")] System.Text.Json.JsonElement? SelectedInterests = null,
-    [property: JsonPropertyName("notificationPreferences")] System.Text.Json.JsonElement? NotificationPreferences = null
+    [property: JsonPropertyName("notificationPreferences")] System.Text.Json.JsonElement? NotificationPreferences = null,
+    [property: JsonPropertyName("enablePostViewCounts")] bool? EnablePostViewCounts = null
 )
 {
     public static UserSettingDto FromModel(BSkyClone.Models.UserSetting? settings)
@@ -229,7 +230,8 @@ public record UserSettingDto(
                 ShowReplies: true,
                 ShowReposts: true,
                 ShowQuotePosts: true,
-                ShowSampleSavedFeeds: false
+                ShowSampleSavedFeeds: false,
+                EnablePostViewCounts: true
             );
         }
 
@@ -289,7 +291,8 @@ public record UserSettingDto(
             settings.ShowSampleSavedFeeds,
             ParseJson(settings.EnabledMediaProviders),
             ParseJson(settings.SelectedInterests),
-            ParseJson(settings.NotificationPreferencesJson)
+            ParseJson(settings.NotificationPreferencesJson),
+            settings.EnablePostViewCounts ?? true
         );
     }
 

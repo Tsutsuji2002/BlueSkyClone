@@ -1666,6 +1666,9 @@ public class PostService : IPostService
             var localQuotesCountsTask = postIdsList.Count > 0
                 ? RunInParallel((uow, ct) => uow.Posts.Query().AsNoTracking().Where(p => p.QuotePostId != null && postIdsList.Contains(p.QuotePostId.Value)).GroupBy(p => p.QuotePostId).Select(g => new { Id = g.Key!.Value, Count = g.Count() }).ToDictionaryAsync(x => x.Id, x => x.Count, ct))
                 : Task.FromResult(new Dictionary<Guid, int>());
+            var localViewCountsTask = postIdsList.Count > 0
+                ? RunInParallel((uow, ct) => uow.Posts.Query().AsNoTracking().Where(p => postIdsList.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.ViewCount, ct))
+                : Task.FromResult(new Dictionary<Guid, int>());
 
             var userSettingsTask = viewerId != Guid.Empty
                 ? RunInParallel((uow, ct) => uow.UserSettings.Query().AsNoTracking().FirstOrDefaultAsync(s => s.UserId == viewerId, ct))
@@ -1676,7 +1679,7 @@ public class PostService : IPostService
                 mutedWordsTask, mutedAccountsTask, blockedUserIdsTask, blockedByUserIdsTask, hiddenRepostUserIdsTask,
                 subModListsTask, bookmarksTask, blockingUrisTask, viewerUserTask,
                 localLikesCountsTask, localRepostsCountsTask, localBookmarksCountsTask, 
-                localRepliesCountsTask, localQuotesCountsTask, userSettingsTask
+                localRepliesCountsTask, localQuotesCountsTask, localViewCountsTask, userSettingsTask
             );
 
             var usersFollowingViewerIds = await followersTask;
@@ -1698,6 +1701,7 @@ public class PostService : IPostService
             var localBookmarksCounts = await localBookmarksCountsTask;
             var localRepliesCounts = await localRepliesCountsTask;
             var localQuotesCounts = await localQuotesCountsTask;
+            var localViewCounts = await localViewCountsTask;
             var userSettings = await userSettingsTask;
 
             var localBookmarksCountsByUri = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -2366,9 +2370,32 @@ public class PostService : IPostService
                 }
 
                 // Final Sync of boolean flags from Viewer state
-                // Final Sync of boolean flags from Viewer state
                 post.IsLiked = post.Viewer?.Like != null || (pUriKey != null && likedPostUrisByUri.ContainsKey(pUriKey)) || likedPostUrisById.ContainsKey(post.Id);
                 post.IsReposted = post.Viewer?.Repost != null || (pUriKey != null && repostPostUrisByUri.ContainsKey(pUriKey)) || repostPostUrisById.ContainsKey(post.Id);
+
+                // Strictly author-only private post view count hydration (stripped for all non-authors)
+                bool isViewerAuthor = viewerId != Guid.Empty && post.Author != null &&
+                    (post.Author.Id == viewerId ||
+                     (!string.IsNullOrEmpty(viewerUser?.Did) && string.Equals(post.Author.Did, viewerUser.Did, StringComparison.OrdinalIgnoreCase)));
+                if (isViewerAuthor && (userSettings?.EnablePostViewCounts ?? true))
+                {
+                    localViewCounts.TryGetValue(post.Id, out var localViews);
+                    int remoteViews = 0;
+                    if (hasRemotePost && remotePost.TryGetProperty("viewCount", out var vcProp) && vcProp.ValueKind == JsonValueKind.Number && vcProp.TryGetInt32(out var vcInt))
+                    {
+                        remoteViews = vcInt;
+                    }
+                    int shadowViews = 0;
+                    if (localViews == 0 && !string.IsNullOrEmpty(pUriKey))
+                    {
+                        shadowViews = await GetShadowViewCountAsync(pUriKey);
+                    }
+                    post.ViewCount = Math.Max(remoteViews, localViews > 0 ? localViews : shadowViews);
+                }
+                else
+                {
+                    post.ViewCount = null;
+                }
 
 
                 if (post.ParentPost != null)
@@ -4872,7 +4899,21 @@ public class PostService : IPostService
 
             if (rawJson != null)
             {
-                return System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(rawJson);
+                // Apply author-only view count hydration/stripping and local interaction counts even on the fast AppView path
+                try
+                {
+                    var jObject = Newtonsoft.Json.Linq.JObject.Parse(rawJson);
+                    var threadNode = jObject["thread"];
+                    if (threadNode != null)
+                    {
+                        await InjectLocalInteractionsIntoThreadAsync(threadNode, viewerId, includeLocalReplies: false);
+                    }
+                    return System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(jObject.ToString());
+                }
+                catch
+                {
+                    return System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(rawJson);
+                }
             }
 
             // 2. Fallback to local DB or PDS Proxy if AppView fails (only if not strictly NotFound)
@@ -5106,7 +5147,7 @@ public class PostService : IPostService
             ? await _unitOfWork.Posts.Query()
                 .AsNoTracking()
                 .Where(p => validTidRkeys.Contains(p.Tid))
-                .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid, p.BookmarksCount })
+                .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid, p.BookmarksCount, p.ViewCount })
                 .ToListAsync()
             : new();
 
@@ -5124,7 +5165,7 @@ public class PostService : IPostService
             var byUriRows = await _unitOfWork.Posts.Query()
                 .AsNoTracking()
                 .Where(p => p.Uri != null && nonTidUris.Contains(p.Uri))
-                .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid, p.BookmarksCount })
+                .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid, p.BookmarksCount, p.ViewCount })
                 .ToListAsync();
             foreach (var row in byUriRows)
             {
@@ -5139,13 +5180,73 @@ public class PostService : IPostService
             var byCidRows = await _unitOfWork.Posts.Query()
                 .AsNoTracking()
                 .Where(p => p.Cid != null && cidList.Contains(p.Cid))
-                .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid, p.BookmarksCount })
+                .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid, p.BookmarksCount, p.ViewCount })
                 .ToListAsync();
             foreach (var row in byCidRows)
             {
                 if (matchedPostIds.Add(row.Id))
                     localPostRows.Add(row);
             }
+        }
+
+        string? viewerDid = null;
+        bool viewerViewCountsEnabled = true;
+        if (viewerId.HasValue && viewerId.Value != Guid.Empty)
+        {
+            var viewerRow = await _unitOfWork.Users.Query()
+                .AsNoTracking()
+                .Where(u => u.Id == viewerId.Value)
+                .Select(u => new { u.Did })
+                .FirstOrDefaultAsync();
+            viewerDid = viewerRow?.Did;
+
+            var viewerSettingRow = await _unitOfWork.UserSettings.Query()
+                .AsNoTracking()
+                .Where(s => s.UserId == viewerId.Value)
+                .Select(s => s.EnablePostViewCounts)
+                .FirstOrDefaultAsync();
+            viewerViewCountsEnabled = viewerSettingRow ?? true;
+        }
+
+        var localViewColumnByPostId = localPostRows
+            .GroupBy(p => p.Id)
+            .ToDictionary(g => g.Key, g => g.First().ViewCount);
+        var localViewByUri = localPostRows
+            .Where(p => !string.IsNullOrEmpty(p.Uri))
+            .GroupBy(p => p.Uri!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().ViewCount, StringComparer.OrdinalIgnoreCase);
+
+        static int ParseViewIntToken(Newtonsoft.Json.Linq.JToken? t) =>
+            t != null && int.TryParse(t.ToString(), out int v) ? v : 0;
+
+        // Enforce strict author-only privacy on viewCount for every node in the thread (even when no local DB row exists)
+        foreach (var node in postNodes)
+        {
+            if (node is not Newtonsoft.Json.Linq.JObject nodeObj) continue;
+            var authorDid = nodeObj["author"]?["did"]?.ToString();
+            bool isOwn = !string.IsNullOrEmpty(viewerDid) &&
+                         !string.IsNullOrEmpty(authorDid) &&
+                         string.Equals(viewerDid, authorDid, StringComparison.OrdinalIgnoreCase);
+
+            if (!isOwn || !viewerViewCountsEnabled)
+            {
+                nodeObj.Remove("viewCount");
+                continue;
+            }
+
+            var nodeUriLower = nodeObj["uri"]?.ToString()?.ToLowerInvariant();
+            int remoteViews = ParseViewIntToken(nodeObj["viewCount"]);
+            int localViews = 0;
+            if (!string.IsNullOrEmpty(nodeUriLower) && localViewByUri.TryGetValue(nodeUriLower, out var lvByUri))
+            {
+                localViews = lvByUri;
+            }
+            int shadowViews = 0;
+            if (localViews == 0 && !string.IsNullOrEmpty(nodeUriLower))
+            {
+                shadowViews = await GetShadowViewCountAsync(nodeUriLower);
+            }
+            nodeObj["viewCount"] = Math.Max(remoteViews, localViews > 0 ? localViews : shadowViews);
         }
 
         if (!localPostRows.Any()) return;
@@ -5272,6 +5373,18 @@ public class PostService : IPostService
                 if (effectiveBookmarkCount > 0)
                 {
                     postNode["bookmarksCount"] = effectiveBookmarkCount;
+                }
+
+                // Refresh author-only viewCount when matched by local ID/CID/TID
+                var matchedAuthorDid = postNode["author"]?["did"]?.ToString();
+                if (!string.IsNullOrEmpty(viewerDid) &&
+                    !string.IsNullOrEmpty(matchedAuthorDid) &&
+                    string.Equals(viewerDid, matchedAuthorDid, StringComparison.OrdinalIgnoreCase) &&
+                    viewerViewCountsEnabled &&
+                    localViewColumnByPostId.TryGetValue(matchedPostId, out var matchedLocalViews) &&
+                    matchedLocalViews > 0)
+                {
+                    postNode["viewCount"] = Math.Max(matchedLocalViews, ParseIntToken(postNode["viewCount"]));
                 }
 
                 if (viewerId.HasValue && viewerId.Value != Guid.Empty)
@@ -9384,6 +9497,95 @@ public class PostService : IPostService
                 _logger.LogDebug(ex, "[SendInteractionsAsync] Non-critical failure sending interaction signals for user {UserId}", userId);
             }
         });
+    }
+
+    private async Task<int> GetShadowViewCountAsync(string normalizedUri)
+    {
+        try
+        {
+            var raw = await _distributedCache.GetStringAsync($"LocalPostViewCount_{normalizedUri}");
+            return int.TryParse(raw, out var count) ? count : 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    public async Task TrackPostViewAsync(string viewerKey, Guid? viewerId, string? postId, string? uri, CancellationToken ct = default)
+    {
+        var normalizedKey = !string.IsNullOrWhiteSpace(uri)
+            ? uri.Trim().ToLowerInvariant()
+            : postId?.Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(normalizedKey)) return;
+
+        // 15-minute deduplication window per (viewerKey, post)
+        try
+        {
+            var dedupHash = Convert.ToHexString(
+                System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes($"{viewerKey}|{normalizedKey}")));
+            var dedupCacheKey = $"PostViewSeen_{dedupHash}";
+            var alreadySeen = await _distributedCache.GetStringAsync(dedupCacheKey, ct);
+            if (!string.IsNullOrEmpty(alreadySeen)) return;
+
+            await _distributedCache.SetStringAsync(
+                dedupCacheKey,
+                "1",
+                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15) },
+                ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[TrackPostViewAsync] Redis dedup unavailable for {Key}", normalizedKey);
+        }
+
+        // Increment SQL ViewCount if a local Post record exists
+        try
+        {
+            Guid? parsedGuid = Guid.TryParse(postId, out var g) ? g : null;
+            string? rkey = !string.IsNullOrWhiteSpace(uri) ? uri.Trim().Split('/').LastOrDefault() : null;
+            if (string.IsNullOrEmpty(rkey) && !string.IsNullOrWhiteSpace(postId) && parsedGuid == null && postId.Length <= 20)
+            {
+                rkey = postId.Trim();
+            }
+
+            var updatedRows = 0;
+            if (parsedGuid.HasValue)
+            {
+                updatedRows = await _unitOfWork.Posts.Query()
+                    .Where(p => p.Id == parsedGuid.Value)
+                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.ViewCount, p => p.ViewCount + 1), ct);
+            }
+            else if (!string.IsNullOrEmpty(rkey) && rkey.Length <= 20)
+            {
+                updatedRows = await _unitOfWork.Posts.Query()
+                    .Where(p => p.Tid == rkey)
+                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.ViewCount, p => p.ViewCount + 1), ct);
+            }
+            else if (!string.IsNullOrWhiteSpace(uri))
+            {
+                var uriVal = uri.Trim();
+                updatedRows = await _unitOfWork.Posts.Query()
+                    .Where(p => p.Uri == uriVal)
+                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.ViewCount, p => p.ViewCount + 1), ct);
+            }
+
+            // Fallback shadow counter for remote posts not yet ingested into SQL
+            if (updatedRows == 0 && !string.IsNullOrWhiteSpace(uri))
+            {
+                var shadowKey = $"LocalPostViewCount_{uri.Trim().ToLowerInvariant()}";
+                var current = await GetShadowViewCountAsync(uri.Trim().ToLowerInvariant());
+                await _distributedCache.SetStringAsync(
+                    shadowKey,
+                    (current + 1).ToString(),
+                    new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromDays(30) },
+                    ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[TrackPostViewAsync] Failed to increment view count for {Key}", normalizedKey);
+        }
     }
 }
 

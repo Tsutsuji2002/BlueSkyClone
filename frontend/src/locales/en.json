@@ -150,6 +150,7 @@
         "show_sample_saved_feeds": "Show samples from saved feeds",
         "feed_visibility": "Feed visibility",
         "help": "Help",
+        "beta_features": "Beta features",
         "about": "About",
         "dark_mode": "Dark mode",
         "light_mode": "Light mode",
@@ -425,6 +426,11 @@
         "mobile_only": "Mobile only",
         "settings_saved_locally": "Settings saved successfully",
         "settings": "Notification channels"
+    },
+    "beta_features": {
+        "intro": "Try experimental features before they roll out to everyone. You can turn these off at any time.",
+        "post_view_counts_title": "Private post view counts",
+        "post_view_counts_desc": "Show view counts on your own posts inside thread details. Only you can see them."
     },
     "appearance": {
         "title": "Appearance",
@@ -1029,6 +1035,11 @@
         "quotes": "Quotes",
         "likes": "Likes",
         "saves": "Saves",
+        "views": "views",
+        "view": "view",
+        "view_count_title": "Private post view counts",
+        "view_count_desc": "Only you can see view counts on your posts. Counts combine available Bluesky metrics with views recorded here and are never visible to other accounts.",
+        "got_it": "Got it",
         "copy_link": "Copy link to post",
         "send_via_message": "Send via message",
         "embed_post": "Embed post",

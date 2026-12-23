@@ -179,6 +179,44 @@ public class PostsController : ControllerBase
         }
     }
 
+    /// <summary>
+    /// Records a deduplicated post detail view for author-only private post view counts.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("view")]
+    public async Task<IActionResult> TrackPostView([FromBody] TrackPostViewRequest? request, CancellationToken ct = default)
+    {
+        try
+        {
+            if (request == null || (string.IsNullOrWhiteSpace(request.PostId) && string.IsNullOrWhiteSpace(request.Uri)))
+                return Ok();
+
+            var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+            Guid? viewerId = Guid.TryParse(userIdStr, out var cid) ? cid : null;
+
+            string viewerKey;
+            if (viewerId.HasValue)
+            {
+                viewerKey = $"u:{viewerId.Value}";
+            }
+            else
+            {
+                var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ??
+                         Request.Headers["X-Forwarded-For"].FirstOrDefault() ?? "anon";
+                var ua = Request.Headers["User-Agent"].ToString();
+                viewerKey = $"g:{ip}|{ua}";
+            }
+
+            await _postService.TrackPostViewAsync(viewerKey, viewerId, request.PostId, request.Uri, ct);
+            return Ok();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[PostsController] TrackPostView error (non-critical)");
+            return Ok();
+        }
+    }
+
 
     [AllowAnonymous]
     [HttpGet("user/{userId}")]

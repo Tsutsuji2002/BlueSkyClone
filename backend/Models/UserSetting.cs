@@ -94,5 +94,10 @@ public partial class UserSetting
     /// </summary>
     public string? NotificationPreferencesJson { get; set; }
 
+    /// <summary>
+    /// Beta feature flag: show private author-only view counts on own posts in thread details.
+    /// </summary>
+    public bool? EnablePostViewCounts { get; set; }
+
     public virtual User User { get; set; } = null!;
 }
