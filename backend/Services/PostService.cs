@@ -1185,18 +1185,45 @@ public class PostService : IPostService
             foreach (var p in posts) CollectIdentifiersRecursive(p);
 
             // [NEW] Batch-sync local IDs and soft-deletion status for remote/synced posts to ensure matching/filtering works correctly.
-            // This is critical because MapBlueskyPost assigns random GUIDs to remote posts and external feeds can return recently deleted posts due to eventual consistency.
+            // Seek by Tid (nvarchar(20) unique index) first to avoid scanning Posts.Uri, with Uri fallback only for non-TID items.
             var postUrisForSync = postUris.ToList();
+            var syncRkeys = postRkeys.Where(rk => rk.Length <= 20).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (postUrisForSync.Any())
             {
-                var localPostsInfo = await _unitOfWork.Posts.Query()
-                    .AsNoTracking()
-                    .Where(p => postUrisForSync.Contains(p.Uri))
-                    .Select(p => new { Uri = p.Uri!.ToLower(), p.Id, IsDeleted = p.IsDeleted == true })
-                    .ToListAsync(ctsTotal.Token);
+                var localPostsInfo = syncRkeys.Any()
+                    ? await _unitOfWork.Posts.Query()
+                        .AsNoTracking()
+                        .Where(p => syncRkeys.Contains(p.Tid))
+                        .Select(p => new { Uri = (p.Uri ?? "").ToLower(), p.Tid, p.Id, IsDeleted = p.IsDeleted == true })
+                        .ToListAsync(ctsTotal.Token)
+                    : new();
 
-                var uriToIdMap = localPostsInfo.ToDictionary(x => x.Uri, x => x.Id);
-                var deletedLocalUris = localPostsInfo.Where(x => x.IsDeleted).Select(x => x.Uri).ToHashSet();
+                var nonTidUris = postUrisForSync
+                    .Where(u => {
+                        var rk = u.Split('/').LastOrDefault();
+                        return string.IsNullOrEmpty(rk) || rk.Length > 20;
+                    })
+                    .ToList();
+                if (nonTidUris.Any())
+                {
+                    var fallbackPostsInfo = await _unitOfWork.Posts.Query()
+                        .AsNoTracking()
+                        .Where(p => p.Uri != null && nonTidUris.Contains(p.Uri))
+                        .Select(p => new { Uri = (p.Uri ?? "").ToLower(), p.Tid, p.Id, IsDeleted = p.IsDeleted == true })
+                        .ToListAsync(ctsTotal.Token);
+                    localPostsInfo.AddRange(fallbackPostsInfo);
+                }
+
+                var uriToIdMap = localPostsInfo
+                    .Where(x => !string.IsNullOrEmpty(x.Uri))
+                    .GroupBy(x => x.Uri)
+                    .ToDictionary(g => g.Key, g => g.First().Id);
+                var tidToIdMap = localPostsInfo
+                    .Where(x => !string.IsNullOrEmpty(x.Tid))
+                    .GroupBy(x => x.Tid, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
+                var deletedLocalUris = localPostsInfo.Where(x => x.IsDeleted && !string.IsNullOrEmpty(x.Uri)).Select(x => x.Uri).ToHashSet();
+                var deletedLocalTids = localPostsInfo.Where(x => x.IsDeleted && !string.IsNullOrEmpty(x.Tid)).Select(x => x.Tid).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
                 void SyncDatabaseStateRecursive(PostDto? p)
                 {
@@ -1204,11 +1231,14 @@ public class PostService : IPostService
                     if (p.Uri != null)
                     {
                         var uriLower = p.Uri.ToLower();
-                        if (uriToIdMap.TryGetValue(uriLower, out var localId))
+                        var rkeyPart = uriLower.Split('/').LastOrDefault();
+                        if (uriToIdMap.TryGetValue(uriLower, out var localId) ||
+                            (!string.IsNullOrEmpty(rkeyPart) && tidToIdMap.TryGetValue(rkeyPart, out localId)))
                         {
                             p.Id = localId;
                         }
-                        if (deletedLocalUris.Contains(uriLower))
+                        if (deletedLocalUris.Contains(uriLower) ||
+                            (!string.IsNullOrEmpty(rkeyPart) && deletedLocalTids.Contains(rkeyPart)))
                         {
                             p.IsDeleted = true;
                         }
@@ -5008,31 +5038,36 @@ public class PostService : IPostService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var uriList = allUris.ToList();
-        var byUriRows = uriList.Count > 0
+        var validTidRkeys = allRkeys
+            .Where(rk => rk.Length <= 20)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var localPostRows = validTidRkeys.Count > 0
             ? await _unitOfWork.Posts.Query()
                 .AsNoTracking()
-                .Where(p => p.Uri != null && uriList.Contains(p.Uri))
+                .Where(p => validTidRkeys.Contains(p.Tid))
                 .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid, p.BookmarksCount })
                 .ToListAsync()
             : new();
 
-        var localPostRows = byUriRows.ToList();
         var matchedPostIds = localPostRows.Select(p => p.Id).ToHashSet();
-        var matchedTids = localPostRows
-            .Where(p => !string.IsNullOrEmpty(p.Tid))
-            .Select(p => p.Tid!)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var nonTidUris = allUris
+            .Where(u =>
+            {
+                var rk = u.Split('/').LastOrDefault();
+                return string.IsNullOrWhiteSpace(rk) || rk.Length > 20;
+            })
+            .ToList();
 
-        var remainingRkeys = allRkeys.Where(rk => !matchedTids.Contains(rk)).ToList();
-        if (remainingRkeys.Count > 0)
+        if (nonTidUris.Count > 0)
         {
-            var byTidRows = await _unitOfWork.Posts.Query()
+            var byUriRows = await _unitOfWork.Posts.Query()
                 .AsNoTracking()
-                .Where(p => remainingRkeys.Contains(p.Tid))
+                .Where(p => p.Uri != null && nonTidUris.Contains(p.Uri))
                 .Select(p => new { p.Id, p.Uri, p.Cid, p.Tid, p.BookmarksCount })
                 .ToListAsync();
-            foreach (var row in byTidRows)
+            foreach (var row in byUriRows)
             {
                 if (matchedPostIds.Add(row.Id))
                     localPostRows.Add(row);
@@ -6336,46 +6371,43 @@ public class PostService : IPostService
 
     public async Task<object> ToggleBookmarkAsync(Guid userId, Guid postId, string? uri = null)
     {
-        var resolvedUri = uri ?? (postId == Guid.Empty ? null : await _unitOfWork.Posts.Query().Where(p => p.Id == postId).Select(p => p.Uri).FirstOrDefaultAsync());
-        
-        // GLOBAL LOCK: Use URI-based lock to prevent concurrent STUB creation across different users
-        var globalLockKey = string.IsNullOrEmpty(resolvedUri) ? null : $"lock:interaction-global:{resolvedUri}";
-        var userLockKey = $"lock:bookmark-user:{userId}:{postId}";
+        var resolvedUri = uri ?? (postId == Guid.Empty ? null : await _unitOfWork.Posts.Query().AsNoTracking().Where(p => p.Id == postId).Select(p => p.Uri).FirstOrDefaultAsync());
+        var lockSubject = !string.IsNullOrEmpty(resolvedUri) ? resolvedUri : postId.ToString();
+        var userLockKey = $"lock:bookmark:{userId}:{lockSubject}";
 
-        if (globalLockKey != null && !await _cacheService.TryLockAsync(globalLockKey, TimeSpan.FromSeconds(10)))
+        if (!await _cacheService.TryLockAsync(userLockKey, TimeSpan.FromSeconds(5)))
         {
-            return new { isBookmarked = false, bookmarksCount = 0, error = "Action in progress (global lock)" };
+            return new { isBookmarked = false, bookmarksCount = 0, error = "Action in progress (user lock)" };
         }
 
         try
         {
-            if (!await _cacheService.TryLockAsync(userLockKey, TimeSpan.FromSeconds(5)))
-            {
-                return new { isBookmarked = false, bookmarksCount = 0, error = "Action in progress (user lock)" };
-            }
-
-            try
-            {
-                // 1. Resolve Post (with creation if missing and URI provided)
-                Post? post = null;
+            // 1. Resolve Post once (prefer Tid index seek when URI has a <=20 char rkey)
+            Post? post = null;
             if (postId != Guid.Empty)
             {
                 post = await _unitOfWork.Posts.Query().FirstOrDefaultAsync(p => p.Id == postId);
             }
-            
+
             if (post == null && !string.IsNullOrEmpty(resolvedUri))
             {
-                // Second check after lock (or if resolution by URI is needed)
-                post = await _unitOfWork.Posts.Query().FirstOrDefaultAsync(p => p.Uri == resolvedUri);
-                
+                var uriRkey = resolvedUri.Split('/').LastOrDefault();
+                if (!string.IsNullOrEmpty(uriRkey) && uriRkey.Length <= 20)
+                {
+                    post = await _unitOfWork.Posts.Query().FirstOrDefaultAsync(p => p.Tid == uriRkey);
+                }
+                if (post == null)
+                {
+                    post = await _unitOfWork.Posts.Query().FirstOrDefaultAsync(p => p.Uri == resolvedUri);
+                }
+
                 if (post == null)
                 {
                     _logger.LogInformation("[ToggleBookmarkAsync] Creating standalone stub for {Uri}", resolvedUri);
-                    
-                    // [IMPORTANT] Post.AuthorId is a REQUIRED non-nullable Foreign Key.
-                    // We must resolve the author DID from the URI and find/create a local user placeholder.
+
                     Guid authorId = Guid.Empty;
-                    try {
+                    try
+                    {
                         var parts = resolvedUri.Split('/');
                         var did = parts.Length > 2 ? parts[2] : null;
                         if (!string.IsNullOrEmpty(did))
@@ -6383,34 +6415,34 @@ public class PostService : IPostService
                             var author = await _unitOfWork.Users.Query()
                                 .AsNoTracking()
                                 .FirstOrDefaultAsync(u => u.Did == did);
-                            
+
                             if (author == null)
                             {
-                                // Create minimal placeholder user to satisfy FK
-                                author = new User { 
-                                    Id = Guid.NewGuid(), 
-                                    Did = did, 
-                                    Handle = did.Replace(":", "-").Replace(".", "-"), // Ensure unique handle-like string
+                                author = new User
+                                {
+                                    Id = Guid.NewGuid(),
+                                    Did = did,
+                                    Handle = did.Replace(":", "-").Replace(".", "-"),
                                     CreatedAt = DateTime.UtcNow,
                                     IsDeleted = false
                                 };
                                 await _unitOfWork.Users.AddAsync(author);
-                                // Commit user immediately so it's available for the post
                                 await _unitOfWork.CompleteAsync();
                             }
                             authorId = author.Id;
                         }
-                    } catch (Exception ex) {
+                    }
+                    catch (Exception ex)
+                    {
                         _logger.LogWarning("[ToggleBookmarkAsync] Failed to resolve author for stub {Uri}: {Msg}", resolvedUri, ex.Message);
                     }
 
-                    // Fallback to current user if all else fails (rarely happens with valid at:// URIs)
                     if (authorId == Guid.Empty) authorId = userId;
 
-                    post = new Post 
-                    { 
-                        Id = Guid.NewGuid(), 
-                        Uri = resolvedUri, 
+                    post = new Post
+                    {
+                        Id = Guid.NewGuid(),
+                        Uri = resolvedUri,
                         Tid = resolvedUri.Split('/').Last(),
                         AuthorId = authorId,
                         CreatedAt = DateTime.UtcNow,
@@ -6418,27 +6450,36 @@ public class PostService : IPostService
                         IsDeleted = false
                     };
                     await _unitOfWork.Posts.AddAsync(post);
-                    
-                    // We must commit the post stub immediately or in the same transaction as the bookmark
-                    try {
+
+                    try
+                    {
                         await _unitOfWork.CompleteAsync();
-                    } catch (Exception ex) {
+                    }
+                    catch (Exception ex)
+                    {
                         _logger.LogWarning("[ToggleBookmarkAsync] Post stub creation race for {Uri}: {Msg}", resolvedUri, ex.Message);
-                        // Re-fetch to get the ID created by the other thread/node
-                        post = await _unitOfWork.Posts.Query().FirstOrDefaultAsync(p => p.Uri == resolvedUri);
-                        if (post == null) throw; // Something else is wrong
+                        post = (!string.IsNullOrEmpty(uriRkey) && uriRkey.Length <= 20
+                            ? await _unitOfWork.Posts.Query().FirstOrDefaultAsync(p => p.Tid == uriRkey)
+                            : null) ?? await _unitOfWork.Posts.Query().FirstOrDefaultAsync(p => p.Uri == resolvedUri);
+                        if (post == null) throw;
                     }
                 }
                 postId = post.Id;
-                
-                // Trigger background refresh 
-                _ = Task.Run(async () => {
-                    try {
-                        using var scope = _scopeFactory.CreateScope();
-                        var bgPostService = scope.ServiceProvider.GetRequiredService<IPostService>();
-                        await bgPostService.GetPostByUriAsync(resolvedUri, userId, bypassCache: true);
-                    } catch {}
-                });
+
+                // Hydrate stub in background only when stub was just created/has placeholder content
+                if (post.Content == "[Remote interaction...]")
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            using var scope = _scopeFactory.CreateScope();
+                            var bgPostService = scope.ServiceProvider.GetRequiredService<IPostService>();
+                            await bgPostService.GetPostByUriAsync(resolvedUri, userId, bypassCache: true);
+                        }
+                        catch { }
+                    });
+                }
             }
 
             if (post == null) return new { isBookmarked = false, bookmarksCount = 0, error = "Post target not found" };
@@ -6467,20 +6508,19 @@ public class PostService : IPostService
             }
 
             await _unitOfWork.CompleteAsync();
-            await _cacheService.RemoveAsync($"post:{postId}");
-            try
-            {
-                await _distributedCache.RemoveAsync($"Bookmarks_{userId}_0_20");
-                await _distributedCache.RemoveAsync($"Bookmarks_{userId}_0_30");
-                await _distributedCache.RemoveAsync($"Bookmarks_{userId}_0_50");
-            }
-            catch { }
+
+            var cacheInvalidatePostTask = _cacheService.RemoveAsync($"post:{postId}");
+            var cacheInvalidateBookmarksTask = _distributedCache.SetStringAsync(
+                $"bookmarks:ver:{userId}",
+                Guid.NewGuid().ToString("N"),
+                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1) });
+            await Task.WhenAll(cacheInvalidatePostTask, cacheInvalidateBookmarksTask);
 
             // Broadcast Updates
             var timestamp = DateTime.UtcNow;
-            await _postHubContext.Clients.All.SendAsync("UpdatePostStats", new 
-            { 
-                postId, 
+            await _postHubContext.Clients.All.SendAsync("UpdatePostStats", new
+            {
+                postId,
                 uri = post.Uri,
                 tid = post.Tid,
                 likesCount = post.LikesCount ?? 0,
@@ -6491,21 +6531,16 @@ public class PostService : IPostService
 
             return new { isBookmarked, bookmarksCount = post.BookmarksCount };
         }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "[ToggleBookmarkAsync] Error saving bookmark for user {UserId}, Post {PostId}, URI {Uri}", userId, postId, resolvedUri);
+            throw;
+        }
         finally
         {
             await _cacheService.ReleaseLockAsync(userLockKey);
         }
     }
-    catch (Exception ex)
-    {
-        _logger.LogError(ex, "[ToggleBookmarkAsync] Error saving bookmark for user {UserId}, Post {PostId}, URI {Uri}", userId, postId, resolvedUri);
-        throw;
-    }
-    finally
-    {
-        if (globalLockKey != null) await _cacheService.ReleaseLockAsync(globalLockKey);
-    }
-}
 
     public async Task<object> ToggleRepostAsync(Guid userId, Guid postId, bool? clientIsReposted = null, string? clientRepostUri = null, string? fallbackUri = null)
     {
@@ -7044,8 +7079,15 @@ public class PostService : IPostService
     {
         _logger.LogInformation("[PostService] GetBookmarkedPostsAsync: Fetching bookmarks for UserId: {UserId}, skip={Skip}, take={Take}", userId, skip, take);
 
-        // 1. Distributed Cache Check (60s TTL)
-        var cacheKey = $"bookmarks:v2:{userId}:{skip}:{take}";
+        // 1. Versioned Distributed Cache Check (60s TTL; invalidated cleanly by bookmarks:ver:{userId})
+        string cacheVersion = "0";
+        try
+        {
+            cacheVersion = await _distributedCache.GetStringAsync($"bookmarks:ver:{userId}") ?? "0";
+        }
+        catch { }
+
+        var cacheKey = $"bookmarks:v3:{userId}:v{cacheVersion}:{skip}:{take}";
         try
         {
             var cachedJson = await _distributedCache.GetStringAsync(cacheKey);
@@ -7065,7 +7107,12 @@ public class PostService : IPostService
         }
 
         // 2. Fetch local bookmark records
-        var query = _unitOfWork.Bookmarks.Query()
+        var total = await _unitOfWork.Bookmarks.Query()
+            .AsNoTracking()
+            .Where(b => b.UserId == userId)
+            .CountAsync();
+
+        var bookmarkedPosts = await _unitOfWork.Bookmarks.Query()
             .Where(b => b.UserId == userId)
             .Include(b => b.Post)
                 .ThenInclude(p => p.Author)
@@ -7083,11 +7130,7 @@ public class PostService : IPostService
                 .ThenInclude(p => p.ReplyToPost).ThenInclude(rp => rp!.Author)
             .AsNoTracking()
             .AsSplitQuery()
-            .OrderByDescending(b => b.CreatedAt);
-
-        var total = await query.CountAsync();
-        
-        var bookmarkedPosts = await query
+            .OrderByDescending(b => b.CreatedAt)
             .Skip(skip)
             .Take(take)
             .Select(b => b.Post)
@@ -7096,10 +7139,15 @@ public class PostService : IPostService
 
         var postDtos = bookmarkedPosts.Select(MapToDto).ToList();
 
-        // 3. On-demand Remote Hydration: Check for stub posts needing real text/media/author
+        // 3. On-demand Remote Hydration: Check ONLY for genuine stub posts needing real text/media/author
         var token = userId != Guid.Empty ? await _userService.GetOrRefreshBlueskyTokenAsync(userId, false) : null;
         var stubDtos = postDtos
-            .Where(p => !string.IsNullOrEmpty(p.Uri) && p.Uri.StartsWith("at://") && (p.Content == "[Remote interaction...]" || string.IsNullOrWhiteSpace(p.Content) || p.Author?.DisplayName == null))
+            .Where(p => !string.IsNullOrEmpty(p.Uri) && p.Uri.StartsWith("at://") && (
+                p.Content == "[Remote interaction...]" ||
+                (string.IsNullOrWhiteSpace(p.Content) && (p.Media == null || p.Media.Count == 0) && p.QuotePost == null) ||
+                p.Author == null ||
+                string.IsNullOrEmpty(p.Author.Handle) ||
+                p.Author.Handle == p.Author.Did))
             .ToList();
 
         if (stubDtos.Any())
@@ -7109,7 +7157,7 @@ public class PostService : IPostService
             {
                 var stubUris = stubDtos.Select(s => s.Uri!).Distinct().ToList();
                 using var hydrateClient = _httpClientFactory.CreateClient();
-                hydrateClient.Timeout = TimeSpan.FromSeconds(5);
+                hydrateClient.Timeout = TimeSpan.FromSeconds(3);
                 hydrateClient.DefaultRequestHeaders.Add("User-Agent", "BSkyClone-Backend");
                 if (!string.IsNullOrEmpty(token))
                     hydrateClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
@@ -7128,7 +7176,6 @@ public class PostService : IPostService
                     using var doc = JsonDocument.Parse(jsonContent);
                     if (doc.RootElement.TryGetProperty("posts", out var remotePostsArr) && remotePostsArr.ValueKind == JsonValueKind.Array)
                     {
-                        // getPosts returns raw post objects (not feed items), so use MapBlueskyPost
                         var fetchedDtos = remotePostsArr.EnumerateArray()
                             .Select(el => MapBlueskyPost(el))
                             .Where(d => d != null && !string.IsNullOrEmpty(d.Uri))
@@ -7141,6 +7188,7 @@ public class PostService : IPostService
                             if (!string.IsNullOrEmpty(postDtos[i].Uri) && fetchedDict.TryGetValue(postDtos[i].Uri!, out var hydrated))
                             {
                                 hydrated.IsBookmarked = true;
+                                hydrated.BookmarksCount = Math.Max(postDtos[i].BookmarksCount, 1);
                                 postDtos[i] = hydrated;
                             }
                         }
@@ -7169,8 +7217,8 @@ public class PostService : IPostService
             }
         }
 
-        // 4. Fast Enrichment (bypassRemoteCache: false for instant cached response)
-        var enriched = await EnrichAndFilterPostsAsync(postDtos, userId, token, false, true, false);
+        // 4. Fast Enrichment with skipDeepResolution=true to avoid redundant 10s AppView/DB ingestion stalls
+        var enriched = await EnrichAndFilterPostsAsync(postDtos, userId, token, false, true, false, skipDeepResolution: true);
 
         foreach (var p in enriched)
             p.IsBookmarked = true;
@@ -7182,7 +7230,6 @@ public class PostService : IPostService
         // 5. Cache result for 60 seconds
         try
         {
-            cacheKey = $"bookmarks:v2:{userId}:{skip}:{take}";
             await _distributedCache.SetStringAsync(cacheKey, System.Text.Json.JsonSerializer.Serialize(resultDto), new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(60) });
         }
         catch { }
@@ -7371,37 +7418,40 @@ public class PostService : IPostService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var uriCandidates = normalizedUris
-            .Concat(loweredUris)
-            .Distinct(StringComparer.Ordinal)
+        var validTidRkeys = rkeys
+            .Where(rk => rk.Length <= 20)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        // Index-seek Posts separately by Uri and Tid (avoids SQL OR table scans + lock contention)
-        var byUriPosts = uriCandidates.Count > 0
+        // Seek Posts by Tid (nvarchar(20) unique index) FIRST so remote feeds never scan Posts.Uri.
+        var matchedPosts = validTidRkeys.Count > 0
             ? await _unitOfWork.Posts.Query()
                 .AsNoTracking()
-                .Where(p => p.Uri != null && uriCandidates.Contains(p.Uri))
+                .Where(p => validTidRkeys.Contains(p.Tid))
                 .Select(p => new { p.Id, p.Uri, p.Tid, p.AuthorId, p.BookmarksCount })
                 .ToListAsync()
             : new();
 
-        var matchedPosts = byUriPosts.ToList();
         var seenPostIds = matchedPosts.Select(p => p.Id).ToHashSet();
-        var matchedTids = matchedPosts
-            .Where(p => !string.IsNullOrWhiteSpace(p.Tid))
-            .Select(p => p.Tid!)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var nonTidUriCandidates = normalizedUris
+            .Where(u =>
+            {
+                var rk = u.Split('/').LastOrDefault();
+                return string.IsNullOrWhiteSpace(rk) || rk.Length > 20;
+            })
+            .SelectMany(u => new[] { u, u.ToLowerInvariant() })
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
-        var remainingRkeys = rkeys.Where(rk => !matchedTids.Contains(rk)).ToList();
-        if (remainingRkeys.Count > 0)
+        if (nonTidUriCandidates.Count > 0)
         {
-            var byTidPosts = await _unitOfWork.Posts.Query()
+            var byUriPosts = await _unitOfWork.Posts.Query()
                 .AsNoTracking()
-                .Where(p => remainingRkeys.Contains(p.Tid))
+                .Where(p => p.Uri != null && nonTidUriCandidates.Contains(p.Uri))
                 .Select(p => new { p.Id, p.Uri, p.Tid, p.AuthorId, p.BookmarksCount })
                 .ToListAsync();
 
-            foreach (var p in byTidPosts)
+            foreach (var p in byUriPosts)
             {
                 if (seenPostIds.Add(p.Id))
                     matchedPosts.Add(p);

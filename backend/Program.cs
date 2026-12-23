@@ -615,9 +615,16 @@ BEGIN
     END
 END
 
--- Performance optimization indices for Firehose
+-- Performance optimization indices for Firehose and fast bookmark/status lookups
 IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_Posts_Uri' AND object_id = OBJECT_ID('Posts'))
+   AND EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('Posts') AND name = 'Uri' AND max_length BETWEEN 1 AND 900)
 BEGIN CREATE INDEX [IX_Posts_Uri] ON [Posts] ([Uri]); END
+
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_Posts_Tid_Covering' AND object_id = OBJECT_ID('Posts'))
+BEGIN CREATE INDEX [IX_Posts_Tid_Covering] ON [Posts] ([Tid]) INCLUDE ([Uri], [AuthorId], [BookmarksCount], [IsDeleted]); END
+
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_Bookmarks_UserId_CreatedAt' AND object_id = OBJECT_ID('Bookmarks'))
+BEGIN CREATE INDEX [IX_Bookmarks_UserId_CreatedAt] ON [Bookmarks] ([UserId], [CreatedAt] DESC) INCLUDE ([PostId], [Tid]); END
 
 IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_Likes_Uri' AND object_id = OBJECT_ID('Likes'))
 BEGIN CREATE INDEX [IX_Likes_Uri] ON [Likes] ([Uri]); END

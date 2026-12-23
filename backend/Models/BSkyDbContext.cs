@@ -399,6 +399,7 @@ public partial class BSkyDbContext : DbContext
             entity.Property(e => e.RepostsCount).HasDefaultValue(0);
             entity.Property(e => e.Tid).HasMaxLength(20);
             entity.Property(e => e.Cid).HasMaxLength(100);
+            entity.Property(e => e.Uri).HasMaxLength(450);
 
             entity.HasOne(d => d.Author).WithMany(p => p.Posts)
                 .HasForeignKey(d => d.AuthorId)

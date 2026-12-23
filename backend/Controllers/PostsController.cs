@@ -670,17 +670,12 @@ public class PostsController : ControllerBase
             if (string.IsNullOrEmpty(userIdStr) || !Guid.TryParse(userIdStr, out var userId)) return Unauthorized();
 
             Guid postId;
-            if (id.StartsWith("at://") || !string.IsNullOrEmpty(uri))
+            string? resolvedUri = uri ?? (id.StartsWith("at://", StringComparison.OrdinalIgnoreCase) ? id : null);
+            if (!string.IsNullOrEmpty(resolvedUri))
             {
-                var resolvedUri = uri ?? id;
-                _logger.LogInformation("[PostsController] BookmarkPost: Using URI fast-path for {Uri}", resolvedUri);
-
-                // [FAST PATH] For remote posts, skip GetPostByUriAsync (slow ingestion) entirely.
-                // ToggleBookmarkAsync handles stubs/background ingestion internally.
-                var localPost = await _unitOfWork.Posts.Query()
-                    .Select(p => new { p.Id, p.Uri })
-                    .FirstOrDefaultAsync(p => p.Uri == resolvedUri);
-                postId = localPost?.Id ?? Guid.Empty;
+                // [FAST PATH] Let ToggleBookmarkAsync resolve the Post once (by Tid then Uri)
+                // to avoid duplicate Posts table lookups.
+                postId = Guid.Empty;
             }
             else if (!Guid.TryParse(id, out postId))
             {
@@ -688,8 +683,8 @@ public class PostsController : ControllerBase
                 if (post == null) return NotFound();
                 postId = post.Id;
             }
-            
-            var result = await _postService.ToggleBookmarkAsync(userId, postId, uri ?? (id.StartsWith("at://") ? id : null));
+
+            var result = await _postService.ToggleBookmarkAsync(userId, postId, resolvedUri);
             return Ok(result);
         }
         catch (Exception ex)
