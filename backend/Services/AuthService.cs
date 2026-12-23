@@ -342,7 +342,18 @@ public class AuthService : IAuthService
         // pull fresh data from the PDS instead of stale cached data.
         await _cache.RemoveAsync($"Timeline_{user.Id}", cts.Token);
         await _cache.RemoveAsync($"Following_{user.Id}", cts.Token);
-        await _cache.RemoveAsync($"BlueskyTimeline_{user.Id}", cts.Token); 
+        await _cache.RemoveAsync($"BlueskyTimeline_{user.Id}", cts.Token);
+
+        try
+        {
+            using var syncScope = _scopeFactory.CreateScope();
+            var userService = syncScope.ServiceProvider.GetRequiredService<IUserService>();
+            user.UserSetting = await userService.SyncSettingsFromAtProtoAsync(user.Id, accessJwt, cts.Token);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[AuthService] Failed to sync moderation preferences during login for {UserId}", user.Id);
+        }
 
         return MapToAuthResponse(user, token, refreshToken, request.RememberMe);
     }
@@ -557,9 +568,14 @@ public class AuthService : IAuthService
              return await scope.ServiceProvider.GetRequiredService<IUserService>().GetMutedWordsAsync(userId, globalToken);
         }, globalToken);
 
+        var settingsSyncTask = Task.Run(async () => {
+             using var scope = _scopeFactory.CreateScope();
+             return await scope.ServiceProvider.GetRequiredService<IUserService>().SyncSettingsFromAtProtoAsync(userId, null, globalToken);
+        }, globalToken);
+
         try
         {
-            var allTasks = Task.WhenAll(feedsTask, countTask, mutedWordsTask);
+            var allTasks = Task.WhenAll(feedsTask, countTask, mutedWordsTask, settingsSyncTask);
             var completedTask = await Task.WhenAny(allTasks, Task.Delay(TimeSpan.FromSeconds(8), ct));
 
             if (completedTask == allTasks)
@@ -601,9 +617,13 @@ public class AuthService : IAuthService
             m.ExcludeFollowing
         )).ToList();
 
+        var latestSettings = settingsSyncTask.IsCompletedSuccessfully
+            ? UserSettingDto.FromModel(await settingsSyncTask)
+            : profile.Settings;
+
         return new HandshakeResponse(
             profile.User,
-            profile.Settings,
+            latestSettings,
             pinnedFeeds,
             unreadCount,
             trending.Topics,

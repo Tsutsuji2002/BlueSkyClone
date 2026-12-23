@@ -135,7 +135,7 @@ const SettingsPage: React.FC = () => {
                                 } else if (item.id === 'about') {
                                     navigate('/settings/about');
                                 } else if (item.id === 'moderation') {
-                                    navigate('/settings/moderation');
+                                    navigate('/moderation');
                                 } else if (item.id === 'chat') {
                                     navigate('/settings/chat');
                                 } else if (item.id === 'content') {

@@ -350,6 +350,17 @@ const authSlice = createSlice({
                 }
             })
             // RTK Query Sync
+            .addMatcher(authApi.endpoints.getSettings.matchFulfilled, (state, { payload }) => {
+                state.settings = normalizeSettings(payload);
+                localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(state.settings));
+            })
+            .addMatcher(authApi.endpoints.updateSettings.matchPending, (state, action) => {
+                const patch = action.meta.arg.originalArgs;
+                if (patch && state.settings) {
+                    state.settings = normalizeSettings({ ...state.settings, ...patch });
+                    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(state.settings));
+                }
+            })
             .addMatcher(authApi.endpoints.updateSettings.matchFulfilled, (state, { payload }) => {
                 state.settings = normalizeSettings(payload);
                 localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(state.settings));

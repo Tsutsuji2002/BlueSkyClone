@@ -202,46 +202,57 @@ const AppRoutes: React.FC = () => {
                             <PostNotificationSettingsPage />
                         </ProtectedRoute>
                     } />
-                    <Route path="settings/moderation" element={
+                    <Route path="moderation" element={
                         <ProtectedRoute>
                             <ModerationSettingsPage />
                         </ProtectedRoute>
                     } />
-                    <Route path="settings/moderation/interaction" element={
-                        <ProtectedRoute>
-                            <ModerationInteractionPage />
-                        </ProtectedRoute>
-                    } />
-                    <Route path="settings/moderation/muted-words" element={
-                        <ProtectedRoute>
-                            <MutedWordsPage />
-                        </ProtectedRoute>
-                    } />
-                    <Route path="settings/moderation/lists" element={
-                        <ProtectedRoute>
-                            <ModerationListsPage />
-                        </ProtectedRoute>
-                    } />
-                    <Route path="settings/moderation/muted-accounts" element={
-                        <ProtectedRoute>
-                            <MutedAccountsPage />
-                        </ProtectedRoute>
-                    } />
-                    <Route path="settings/moderation/blocked-accounts" element={
-                        <ProtectedRoute>
-                            <BlockedAccountsPage />
-                        </ProtectedRoute>
-                    } />
-                    <Route path="settings/moderation/verification" element={
-                        <ProtectedRoute>
-                            <VerificationSettingsPage />
-                        </ProtectedRoute>
-                    } />
-                    <Route path="settings/moderation/inbox" element={
+                    <Route path="moderation/inbox" element={
                         <ProtectedRoute>
                             <ModerationInboxPage />
                         </ProtectedRoute>
                     } />
+                    <Route path="moderation/interaction-settings" element={
+                        <ProtectedRoute>
+                            <ModerationInteractionPage />
+                        </ProtectedRoute>
+                    } />
+                    <Route path="moderation/interaction" element={<Navigate to="/moderation/interaction-settings" replace />} />
+                    <Route path="moderation/muted-words" element={
+                        <ProtectedRoute>
+                            <MutedWordsPage />
+                        </ProtectedRoute>
+                    } />
+                    <Route path="moderation/modlists" element={
+                        <ProtectedRoute>
+                            <ModerationListsPage />
+                        </ProtectedRoute>
+                    } />
+                    <Route path="moderation/lists" element={<Navigate to="/moderation/modlists" replace />} />
+                    <Route path="moderation/muted-accounts" element={
+                        <ProtectedRoute>
+                            <MutedAccountsPage />
+                        </ProtectedRoute>
+                    } />
+                    <Route path="moderation/blocked-accounts" element={
+                        <ProtectedRoute>
+                            <BlockedAccountsPage />
+                        </ProtectedRoute>
+                    } />
+                    <Route path="moderation/verification-settings" element={
+                        <ProtectedRoute>
+                            <VerificationSettingsPage />
+                        </ProtectedRoute>
+                    } />
+                    <Route path="moderation/verification" element={<Navigate to="/moderation/verification-settings" replace />} />
+                    <Route path="settings/moderation" element={<Navigate to="/moderation" replace />} />
+                    <Route path="settings/moderation/inbox" element={<Navigate to="/moderation/inbox" replace />} />
+                    <Route path="settings/moderation/interaction" element={<Navigate to="/moderation/interaction-settings" replace />} />
+                    <Route path="settings/moderation/muted-words" element={<Navigate to="/moderation/muted-words" replace />} />
+                    <Route path="settings/moderation/lists" element={<Navigate to="/moderation/modlists" replace />} />
+                    <Route path="settings/moderation/muted-accounts" element={<Navigate to="/moderation/muted-accounts" replace />} />
+                    <Route path="settings/moderation/blocked-accounts" element={<Navigate to="/moderation/blocked-accounts" replace />} />
+                    <Route path="settings/moderation/verification" element={<Navigate to="/moderation/verification-settings" replace />} />
                     <Route path="settings/notifications" element={
                         <ProtectedRoute>
                             <NotificationSettingsPage />

@@ -14,6 +14,8 @@ public interface IUserService
     Task<User> UpdateAccountAsync(Guid userId, UpdateAccountRequest request);
     Task<UserSetting> UpdateSettingsAsync(Guid userId, UserSettingDto request);
     Task<UserSetting> GetSettingsAsync(Guid userId);
+    Task<UserSetting> SyncSettingsFromAtProtoAsync(Guid userId, string? token = null, System.Threading.CancellationToken ct = default);
+    Task<bool> PushSettingsToAtProtoAsync(Guid userId, UserSetting settings, UserSettingDto changedFields, System.Threading.CancellationToken ct = default);
     Task<FollowUserResultDto> FollowUserAsync(Guid followerId, Guid followingId);
     Task<bool> UnfollowUserAsync(Guid followerId, Guid followingId);
     Task<bool> IsFollowingAsync(Guid followerId, Guid followingId);

@@ -1948,13 +1948,13 @@ public class PostService : IPostService
 
                         var isAdult = label == "porn" || label == "sexual" || label == "nudity" || label == "graphic-media" || label == "nsfw" || label == "adult" || label == "sexual-explicit" || label == "sexual-suggestive";
 
-                        if (label == "porn" || label == "sexual-explicit" || label == "sexual") { 
-                            filter = userSettings?.SexuallyExplicitFilter ?? (userSettings?.EnableAdultContent == true ? "warn" : "hide"); 
-                            category = "explicit_content";
-                        }
-                        else if (label == "nsfw" || label == "adult" || label == "sexual-suggestive") { 
-                            filter = userSettings?.AdultContentFilter ?? (userSettings?.EnableAdultContent == true ? "warn" : "hide"); 
+                        if (label == "porn" || label == "nsfw" || label == "adult" || label == "sexual-explicit") { 
+                            filter = userSettings?.AdultContentFilter ?? (userSettings?.EnableAdultContent == true ? "hide" : "hide"); 
                             category = "adult_content";
+                        }
+                        else if (label == "sexual" || label == "sexual-suggestive") { 
+                            filter = userSettings?.SexuallyExplicitFilter ?? (userSettings?.EnableAdultContent == true ? "warn" : "hide"); 
+                            category = "sexually_explicit";
                         }
                         else if (label == "graphic-media" || label == "gore" || label == "violence") { 
                             filter = userSettings?.GraphicMediaFilter ?? (userSettings?.EnableAdultContent == true ? "warn" : "hide"); 

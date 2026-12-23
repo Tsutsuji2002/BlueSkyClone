@@ -21,7 +21,7 @@ const ModerationBanner: React.FC<ModerationBannerProps> = ({ reason, behavior, o
             return t('moderation.auth_required', 'Authentication Required');
         }
         if (cleanKey === 'explicit_content') {
-            return t('moderation.sexually_explicit', 'Sexually Explicit');
+            return t('moderation.sexually_explicit', 'Sexually Suggestive');
         }
         if (cleanKey === 'sensitive_media') {
             return t('moderation.sensitive_content', 'Sensitive Content');

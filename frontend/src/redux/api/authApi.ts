@@ -98,6 +98,13 @@ export const authApi = apiSlice.injectEndpoints({
             }),
             invalidatesTags: ['Post', 'User', 'Feed', 'List', 'Notification', 'Trending'],
         }),
+        getSettings: builder.query<UserSettings, { sync?: boolean } | void>({
+            query: (arg) => ({
+                url: '/User/settings',
+                params: { sync: arg && typeof arg.sync === 'boolean' ? arg.sync : true },
+            }),
+            providesTags: ['Auth'],
+        }),
         updateSettings: builder.mutation<UserSettings, Partial<UserSettings>>({
             query: (settings) => ({
                 url: '/User/settings',
@@ -134,6 +141,8 @@ export const {
     useSwitchAccountMutation,
     useLogoutMutation,
     useUpdateSettingsMutation,
+    useGetSettingsQuery,
+    useLazyGetSettingsQuery,
     useUpdateProfileMutation,
     useUpdateAccountMutation,
 } = authApi;

@@ -261,12 +261,12 @@ const PostCard: React.FC<PostCardProps> = React.memo(({ post: postData, isOwnPos
                 let reason = '';
                 const isAdult = ['porn', 'sexual', 'nudity', 'graphic-media', 'nsfw', 'adult', 'sexual-explicit', 'sexual-suggestive'].includes(label);
 
-                if (['porn', 'sexual-explicit', 'sexual'].includes(label)) {
+                if (['porn', 'nsfw', 'adult', 'sexual-explicit'].includes(label)) {
+                    filter = adultContentFilter ?? (enableAdultContent ? 'hide' : 'hide');
+                    reason = 'adult_content';
+                } else if (['sexual', 'sexual-suggestive'].includes(label)) {
                     filter = sexuallyExplicitFilter ?? (enableAdultContent ? 'warn' : 'hide');
                     reason = 'sexually_explicit';
-                } else if (['nsfw', 'adult', 'sexual-suggestive'].includes(label)) {
-                    filter = adultContentFilter ?? (enableAdultContent ? 'warn' : 'hide');
-                    reason = 'adult_content';
                 } else if (['graphic-media', 'gore', 'violence'].includes(label)) {
                     filter = graphicMediaFilter ?? (enableAdultContent ? 'warn' : 'hide');
                     reason = 'graphic_media';

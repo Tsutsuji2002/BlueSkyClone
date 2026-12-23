@@ -474,7 +474,7 @@ const ProfilePage: React.FC = () => {
                 <p className="text-gray-500 dark:text-dark-text-secondary mb-6 max-w-sm">
                     {t('profile.content_hidden_desc', 'This profile is hidden based on your content moderation settings.')}
                 </p>
-                <Button onClick={() => navigate('/settings/moderation')}>
+                <Button onClick={() => navigate('/moderation')}>
                     {t('settings.content_filters', 'Content Settings')}
                 </Button>
             </div>

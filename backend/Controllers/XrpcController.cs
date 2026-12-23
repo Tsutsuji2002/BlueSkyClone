@@ -663,6 +663,34 @@ namespace BSkyClone.Controllers
                 
                 var preferences = new List<object>();
 
+                // Map adultContentPref
+                preferences.Add(new Dictionary<string, object>
+                {
+                    ["$type"] = "app.bsky.actor.defs#adultContentPref",
+                    ["enabled"] = settings.EnableAdultContent ?? false
+                });
+
+                // Map contentLabelPref
+                var labelMap = new (string Label, string? Value)[]
+                {
+                    ("porn", settings.AdultContentFilter),
+                    ("sexual", settings.SexuallyExplicitFilter),
+                    ("graphic-media", settings.GraphicMediaFilter),
+                    ("nudity", settings.NonSexualNudityFilter)
+                };
+                foreach (var (label, val) in labelMap)
+                {
+                    if (!string.IsNullOrEmpty(val))
+                    {
+                        preferences.Add(new Dictionary<string, object>
+                        {
+                            ["$type"] = "app.bsky.actor.defs#contentLabelPref",
+                            ["label"] = label,
+                            ["visibility"] = val == "show" ? "ignore" : val
+                        });
+                    }
+                }
+
                 // Map bskyAppStatePref (logged-out visibility)
                 preferences.Add(new Dictionary<string, object>
                 {
@@ -671,20 +699,31 @@ namespace BSkyClone.Controllers
                 });
 
                 // Map postInteractionSettingsPref
-                if (!string.IsNullOrEmpty(settings.DefaultReplyRestriction))
+                var interactionPref = new Dictionary<string, object?>
+                {
+                    ["$type"] = "app.bsky.actor.defs#postInteractionSettingsPref"
+                };
+                if (settings.DefaultReplyRestriction == "nobody" || settings.DefaultReplyRestriction == "none")
+                {
+                    interactionPref["threadgateAllowRules"] = new List<object>();
+                }
+                else if (!string.IsNullOrEmpty(settings.DefaultReplyRestriction) && settings.DefaultReplyRestriction != "anyone")
                 {
                     var rules = new List<object>();
-                    if (settings.DefaultReplyRestriction == "followers")
+                    foreach (var part in settings.DefaultReplyRestriction.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                     {
-                        rules.Add(new Dictionary<string, object> { ["$type"] = "app.bsky.feed.threadgate#followerRule" });
+                        if (part == "mentioned") rules.Add(new Dictionary<string, object> { ["$type"] = "app.bsky.feed.threadgate#mentionRule" });
+                        else if (part == "following") rules.Add(new Dictionary<string, object> { ["$type"] = "app.bsky.feed.threadgate#followingRule" });
+                        else if (part == "followers") rules.Add(new Dictionary<string, object> { ["$type"] = "app.bsky.feed.threadgate#followerRule" });
+                        else if (part.StartsWith("list:", StringComparison.OrdinalIgnoreCase))
+                            rules.Add(new Dictionary<string, object> { ["$type"] = "app.bsky.feed.threadgate#listRule", ["list"] = part.Substring(5) });
                     }
-
-                    preferences.Add(new Dictionary<string, object>
-                    {
-                        ["$type"] = "app.bsky.actor.defs#postInteractionSettingsPref",
-                        ["threadgateAllowRules"] = settings.DefaultReplyRestriction == "none" ? rules : (settings.DefaultReplyRestriction == "followers" ? rules : null)
-                    });
+                    interactionPref["threadgateAllowRules"] = rules;
                 }
+                interactionPref["postgateEmbeddingRules"] = settings.DefaultAllowQuotes == false
+                    ? new List<object> { new Dictionary<string, object> { ["$type"] = "app.bsky.feed.postgate#disableRule" } }
+                    : new List<object>();
+                preferences.Add(interactionPref);
 
                 return Ok(new { preferences });
             }
@@ -715,25 +754,82 @@ namespace BSkyClone.Controllers
                     if (pref.TryGetProperty("$type", out var typeProp))
                     {
                         var type = typeProp.GetString();
-                        if (type == "app.bsky.actor.defs#bskyAppStatePref" && pref.TryGetProperty("loggedOutVisibility", out var lovProp))
+                        if (type == "app.bsky.actor.defs#adultContentPref" && pref.TryGetProperty("enabled", out var enabledProp))
+                        {
+                            if (enabledProp.ValueKind == JsonValueKind.True || enabledProp.ValueKind == JsonValueKind.False)
+                                settingsUpdate = settingsUpdate with { EnableAdultContent = enabledProp.GetBoolean() };
+                        }
+                        else if (type == "app.bsky.actor.defs#contentLabelPref" &&
+                                 pref.TryGetProperty("label", out var labelProp) &&
+                                 pref.TryGetProperty("visibility", out var visProp))
+                        {
+                            var labelerDid = pref.TryGetProperty("labelerDid", out var ldProp) ? ldProp.GetString() : null;
+                            if (!string.IsNullOrEmpty(labelerDid) && labelerDid != "did:plc:ar7c4by46qjdydhdevvrndac")
+                                continue;
+
+                            var rawVis = visProp.GetString()?.ToLowerInvariant();
+                            var mappedVis = rawVis switch
+                            {
+                                "hide" => "hide",
+                                "warn" => "warn",
+                                "show" or "ignore" => "show",
+                                _ => null
+                            };
+                            if (mappedVis == null) continue;
+
+                            var label = labelProp.GetString();
+                            settingsUpdate = label switch
+                            {
+                                "porn" => settingsUpdate with { AdultContentFilter = mappedVis },
+                                "sexual" => settingsUpdate with { SexuallyExplicitFilter = mappedVis },
+                                "graphic-media" => settingsUpdate with { GraphicMediaFilter = mappedVis },
+                                "nudity" => settingsUpdate with { NonSexualNudityFilter = mappedVis },
+                                _ => settingsUpdate
+                            };
+                        }
+                        else if (type == "app.bsky.actor.defs#bskyAppStatePref" && pref.TryGetProperty("loggedOutVisibility", out var lovProp))
                         {
                             if (lovProp.ValueKind == JsonValueKind.True || lovProp.ValueKind == JsonValueKind.False)
                                 settingsUpdate = settingsUpdate with { RequireLogoutVisibility = lovProp.GetBoolean() };
                             else
                                 settingsUpdate = settingsUpdate with { RequireLogoutVisibility = lovProp.GetString() == "hide" };
                         }
-                        else if (type == "app.bsky.actor.defs#postInteractionSettingsPref" && pref.TryGetProperty("threadgateAllowRules", out var rulesProp))
+                        else if (type == "app.bsky.actor.defs#postInteractionSettingsPref")
                         {
-                            if (rulesProp.ValueKind == JsonValueKind.Array)
+                            if (pref.TryGetProperty("threadgateAllowRules", out var rulesProp))
                             {
-                                if (rulesProp.GetArrayLength() == 0)
-                                    settingsUpdate = settingsUpdate with { DefaultReplyRestriction = "none" };
+                                if (rulesProp.ValueKind == JsonValueKind.Array)
+                                {
+                                    if (rulesProp.GetArrayLength() == 0)
+                                    {
+                                        settingsUpdate = settingsUpdate with { DefaultReplyRestriction = "nobody" };
+                                    }
+                                    else
+                                    {
+                                        var parts = new List<string>();
+                                        foreach (var rule in rulesProp.EnumerateArray())
+                                        {
+                                            var rType = rule.TryGetProperty("$type", out var rt) ? rt.GetString() : null;
+                                            if (rType == "app.bsky.feed.threadgate#mentionRule") parts.Add("mentioned");
+                                            else if (rType == "app.bsky.feed.threadgate#followingRule") parts.Add("following");
+                                            else if (rType == "app.bsky.feed.threadgate#followerRule") parts.Add("followers");
+                                            else if (rType == "app.bsky.feed.threadgate#listRule" && rule.TryGetProperty("list", out var lp) && !string.IsNullOrEmpty(lp.GetString()))
+                                                parts.Add($"list:{lp.GetString()}");
+                                        }
+                                        settingsUpdate = settingsUpdate with { DefaultReplyRestriction = parts.Count > 0 ? string.Join(",", parts) : "anyone" };
+                                    }
+                                }
                                 else
-                                    settingsUpdate = settingsUpdate with { DefaultReplyRestriction = "followers" };
+                                {
+                                    settingsUpdate = settingsUpdate with { DefaultReplyRestriction = "anyone" };
+                                }
                             }
-                            else
+
+                            if (pref.TryGetProperty("postgateEmbeddingRules", out var embedProp) && embedProp.ValueKind == JsonValueKind.Array)
                             {
-                                settingsUpdate = settingsUpdate with { DefaultReplyRestriction = "anyone" };
+                                bool disableQuotes = embedProp.EnumerateArray().Any(r =>
+                                    r.TryGetProperty("$type", out var rt) && rt.GetString() == "app.bsky.feed.postgate#disableRule");
+                                settingsUpdate = settingsUpdate with { DefaultAllowQuotes = !disableQuotes };
                             }
                         }
                     }

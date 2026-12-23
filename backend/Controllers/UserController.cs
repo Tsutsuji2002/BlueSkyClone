@@ -116,6 +116,29 @@ public class UserController : ControllerBase
         }
     }
 
+    [HttpGet("settings")]
+    public async Task<IActionResult> GetSettings([FromQuery] bool sync = true, CancellationToken ct = default)
+    {
+        var userIdString = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrEmpty(userIdString) || !Guid.TryParse(userIdString, out var userId))
+        {
+            return Unauthorized();
+        }
+
+        try
+        {
+            var settings = sync
+                ? await _userService.SyncSettingsFromAtProtoAsync(userId, null, ct)
+                : await _userService.GetSettingsAsync(userId);
+
+            return Ok(UserSettingDto.FromModel(settings));
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
     [HttpPatch("settings")]
     public async Task<IActionResult> UpdateSettings([FromBody] UserSettingDto? request)
     {
@@ -132,67 +155,7 @@ public class UserController : ControllerBase
         try
         {
             var settings = await _userService.UpdateSettingsAsync(userId, request);
-            
-            // Map back to DTO
-            var settingsDto = new UserSettingDto(
-                settings.AdultContentFilter,
-                settings.EnableAdultContent,
-                settings.SexuallyExplicitFilter,
-                settings.GraphicMediaFilter,
-                settings.NonSexualNudityFilter,
-                settings.SortReplies,
-                settings.RequireAltText,
-                settings.AutoplayVideoGif,
-                settings.AppLanguage,
-                settings.ThemeMode,
-                settings.NotifyLikes,
-                settings.NotifyFollowers,
-                settings.NotifyReplies,
-                settings.NotifyMentions,
-                settings.NotifyQuotes,
-                settings.NotifyReposts,
-                settings.PushNotifyLikes,
-                settings.PushNotifyFollowers,
-                settings.PushNotifyReplies,
-                settings.PushNotifyMentions,
-                settings.PushNotifyQuotes,
-                settings.PushNotifyReposts,
-                settings.InAppNotifyLikes,
-                settings.InAppNotifyFollowers,
-                settings.InAppNotifyReplies,
-                settings.InAppNotifyMentions,
-                settings.InAppNotifyQuotes,
-                settings.InAppNotifyReposts,
-                settings.NotifyActivity,
-                settings.PushNotifyActivity,
-                settings.InAppNotifyActivity,
-                settings.NotifyLikesOfReposts,
-                settings.PushNotifyLikesOfReposts,
-                settings.InAppNotifyLikesOfReposts,
-                settings.NotifyRepostsOfReposts,
-                settings.PushNotifyRepostsOfReposts,
-                settings.InAppNotifyRepostsOfReposts,
-                settings.NotifyOthers,
-                settings.PushNotifyOthers,
-                settings.InAppNotifyOthers,
-                settings.DefaultReplyRestriction,
-                settings.DefaultAllowQuotes,
-                settings.FontSize,
-                settings.EnableTrending,
-                settings.EnableDiscoverVideo,
-                settings.EnableTreeView,
-                settings.RequireLogoutVisibility,
-                settings.HideFromDiscover,
-                settings.LargerAltBadge,
-                settings.ShowReplies,
-                settings.ShowReposts,
-                settings.ShowQuotePosts,
-                settings.ShowSampleSavedFeeds,
-                UserSettingDto.ParseJson(settings.EnabledMediaProviders),
-                UserSettingDto.ParseJson(settings.SelectedInterests)
-            );
-
-            return Ok(settingsDto);
+            return Ok(UserSettingDto.FromModel(settings));
         }
         catch (Exception ex)
         {

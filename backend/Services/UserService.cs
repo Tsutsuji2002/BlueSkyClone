@@ -717,6 +717,18 @@ public class UserService : IUserService
         }
         
         await _unitOfWork.CompleteAsync();
+
+        if (request.EnableAdultContent.HasValue ||
+            request.AdultContentFilter != null ||
+            request.SexuallyExplicitFilter != null ||
+            request.GraphicMediaFilter != null ||
+            request.NonSexualNudityFilter != null ||
+            request.DefaultReplyRestriction != null ||
+            request.DefaultAllowQuotes.HasValue)
+        {
+            await PushSettingsToAtProtoAsync(userId, settings, request);
+        }
+
         return settings;
     }
 
@@ -730,6 +742,360 @@ public class UserService : IUserService
             await _unitOfWork.CompleteAsync();
         }
         return settings;
+    }
+
+    private const string OfficialBskyModerationDid = "did:plc:ar7c4by46qjdydhdevvrndac";
+
+    private static readonly (string Label, string PropertyName)[] AdultContentLabelMap =
+    {
+        ("porn", nameof(UserSetting.AdultContentFilter)),
+        ("sexual", nameof(UserSetting.SexuallyExplicitFilter)),
+        ("graphic-media", nameof(UserSetting.GraphicMediaFilter)),
+        ("nudity", nameof(UserSetting.NonSexualNudityFilter))
+    };
+
+    private static string NormalizeAtProtoVisibilityToLocal(string? visibility) =>
+        visibility?.ToLowerInvariant() switch
+        {
+            "hide" => "hide",
+            "warn" => "warn",
+            "show" or "ignore" => "show",
+            _ => "warn"
+        };
+
+    private static string NormalizeLocalVisibilityToAtProto(string? filter) =>
+        filter?.ToLowerInvariant() switch
+        {
+            "hide" => "hide",
+            "warn" => "warn",
+            "show" or "ignore" => "ignore",
+            _ => "warn"
+        };
+
+    private async Task<(bool Success, string? Token, JsonArray? Preferences)> FetchPreferencesArrayWithRetryAsync(
+        string did, Guid userId, string? initialToken = null, CancellationToken ct = default)
+    {
+        var token = !string.IsNullOrEmpty(initialToken)
+            ? initialToken
+            : await GetOrRefreshBlueskyTokenAsync(userId, false, ct);
+        if (string.IsNullOrEmpty(token))
+        {
+            return (false, null, null);
+        }
+
+        ProxyResponse prefResponse = null!;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            prefResponse = await _xrpcProxy.ProxyRequestAsync(
+                did, "app.bsky.actor.getPreferences",
+                new Dictionary<string, string?>(), token, userId: userId, ct: ct);
+
+            if (prefResponse.Success) break;
+
+            bool isExpiredToken = prefResponse.StatusCode == 401 ||
+                (prefResponse.StatusCode == 400 && prefResponse.Content.Contains("ExpiredToken", StringComparison.OrdinalIgnoreCase));
+
+            if (attempt == 0 && isExpiredToken)
+            {
+                token = await GetOrRefreshBlueskyTokenAsync(userId, forceRefresh: true, ct: ct) ?? token;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        if (!prefResponse.Success || string.IsNullOrWhiteSpace(prefResponse.Content))
+        {
+            return (false, token, null);
+        }
+
+        try
+        {
+            var rootNode = JsonNode.Parse(prefResponse.Content)?.AsObject();
+            var prefsNode = rootNode?["preferences"]?.AsArray();
+            return prefsNode != null ? (true, token, prefsNode) : (false, token, null);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[UserService] Failed to parse ATProto preferences JSON for {UserId}", userId);
+            return (false, token, null);
+        }
+    }
+
+    public async Task<UserSetting> SyncSettingsFromAtProtoAsync(Guid userId, string? token = null, CancellationToken ct = default)
+    {
+        var settings = await GetSettingsAsync(userId);
+        try
+        {
+            var user = await _unitOfWork.Users.GetByIdAsync(userId);
+            if (user == null || string.IsNullOrEmpty(user.Did) || user.Did.StartsWith("did:local:", StringComparison.OrdinalIgnoreCase))
+            {
+                return settings;
+            }
+
+            var (success, _, prefsArray) = await FetchPreferencesArrayWithRetryAsync(user.Did, userId, token, ct);
+            if (!success || prefsArray == null)
+            {
+                return settings;
+            }
+
+            bool dirty = false;
+            var modelType = typeof(UserSetting);
+
+            foreach (var prefNode in prefsArray)
+            {
+                if (prefNode is not JsonObject prefObj) continue;
+                var type = prefObj["$type"]?.GetValue<string>();
+
+                if (type == "app.bsky.actor.defs#adultContentPref")
+                {
+                    if (prefObj["enabled"] is JsonValue enabledVal && enabledVal.TryGetValue<bool>(out var enabled))
+                    {
+                        if (settings.EnableAdultContent != enabled)
+                        {
+                            settings.EnableAdultContent = enabled;
+                            dirty = true;
+                        }
+                    }
+                }
+                else if (type == "app.bsky.actor.defs#contentLabelPref")
+                {
+                    var labelerDid = prefObj["labelerDid"]?.GetValue<string>();
+                    if (!string.IsNullOrEmpty(labelerDid) && !string.Equals(labelerDid, OfficialBskyModerationDid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var label = prefObj["label"]?.GetValue<string>();
+                    var visibility = prefObj["visibility"]?.GetValue<string>();
+                    if (string.IsNullOrEmpty(label) || string.IsNullOrEmpty(visibility)) continue;
+
+                    var match = AdultContentLabelMap.FirstOrDefault(m => m.Label == label);
+                    if (!string.IsNullOrEmpty(match.PropertyName))
+                    {
+                        var normalized = NormalizeAtProtoVisibilityToLocal(visibility);
+                        var prop = modelType.GetProperty(match.PropertyName);
+                        if (prop != null && (prop.GetValue(settings) as string) != normalized)
+                        {
+                            prop.SetValue(settings, normalized);
+                            dirty = true;
+                        }
+                    }
+                }
+                else if (type == "app.bsky.actor.defs#postInteractionSettingsPref")
+                {
+                    var allowRulesNode = prefObj["threadgateAllowRules"];
+                    string mappedReply;
+                    if (allowRulesNode == null)
+                    {
+                        mappedReply = "anyone";
+                    }
+                    else if (allowRulesNode is JsonArray rulesArr)
+                    {
+                        if (rulesArr.Count == 0)
+                        {
+                            mappedReply = "nobody";
+                        }
+                        else
+                        {
+                            var parts = new List<string>();
+                            foreach (var rule in rulesArr)
+                            {
+                                if (rule is not JsonObject ruleObj) continue;
+                                var ruleType = ruleObj["$type"]?.GetValue<string>();
+                                if (ruleType == "app.bsky.feed.threadgate#mentionRule") parts.Add("mentioned");
+                                else if (ruleType == "app.bsky.feed.threadgate#followingRule") parts.Add("following");
+                                else if (ruleType == "app.bsky.feed.threadgate#followerRule") parts.Add("followers");
+                                else if (ruleType == "app.bsky.feed.threadgate#listRule")
+                                {
+                                    var listUri = ruleObj["list"]?.GetValue<string>();
+                                    if (!string.IsNullOrEmpty(listUri)) parts.Add($"list:{listUri}");
+                                }
+                            }
+                            mappedReply = parts.Count > 0 ? string.Join(",", parts) : "anyone";
+                        }
+                    }
+                    else
+                    {
+                        mappedReply = "anyone";
+                    }
+
+                    if (settings.DefaultReplyRestriction != mappedReply)
+                    {
+                        settings.DefaultReplyRestriction = mappedReply;
+                        dirty = true;
+                    }
+
+                    if (prefObj["postgateEmbeddingRules"] is JsonArray embedRulesArr)
+                    {
+                        bool allowQuotes = !embedRulesArr.Any(r =>
+                            r is JsonObject rObj && rObj["$type"]?.GetValue<string>() == "app.bsky.feed.postgate#disableRule");
+                        if (settings.DefaultAllowQuotes != allowQuotes)
+                        {
+                            settings.DefaultAllowQuotes = allowQuotes;
+                            dirty = true;
+                        }
+                    }
+                }
+            }
+
+            if (dirty)
+            {
+                _unitOfWork.UserSettings.Update(settings);
+                await _unitOfWork.CompleteAsync();
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "[UserService] Failed to sync moderation preferences from ATProto for {UserId}", userId);
+        }
+
+        return settings;
+    }
+
+    public async Task<bool> PushSettingsToAtProtoAsync(Guid userId, UserSetting settings, UserSettingDto changedFields, CancellationToken ct = default)
+    {
+        try
+        {
+            var user = await _unitOfWork.Users.GetByIdAsync(userId);
+            if (user == null || string.IsNullOrEmpty(user.Did) || user.Did.StartsWith("did:local:", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            var (success, token, prefsArray) = await FetchPreferencesArrayWithRetryAsync(user.Did, userId, null, ct);
+            if (!success || string.IsNullOrEmpty(token) || prefsArray == null)
+            {
+                return false;
+            }
+
+            if (changedFields.EnableAdultContent.HasValue)
+            {
+                var adultPref = prefsArray.OfType<JsonObject>()
+                    .FirstOrDefault(p => p["$type"]?.GetValue<string>() == "app.bsky.actor.defs#adultContentPref");
+                if (adultPref == null)
+                {
+                    adultPref = new JsonObject { ["$type"] = "app.bsky.actor.defs#adultContentPref" };
+                    prefsArray.Add(adultPref);
+                }
+                adultPref["enabled"] = settings.EnableAdultContent ?? false;
+            }
+
+            var dtoType = typeof(UserSettingDto);
+            foreach (var (label, propName) in AdultContentLabelMap)
+            {
+                var changedVal = dtoType.GetProperty(propName)?.GetValue(changedFields) as string;
+                if (changedVal == null) continue;
+
+                var atVisibility = NormalizeLocalVisibilityToAtProto(changedVal);
+                var existing = prefsArray.OfType<JsonObject>().FirstOrDefault(p =>
+                    p["$type"]?.GetValue<string>() == "app.bsky.actor.defs#contentLabelPref" &&
+                    p["label"]?.GetValue<string>() == label &&
+                    string.IsNullOrEmpty(p["labelerDid"]?.GetValue<string>()));
+
+                if (existing == null)
+                {
+                    existing = new JsonObject
+                    {
+                        ["$type"] = "app.bsky.actor.defs#contentLabelPref",
+                        ["label"] = label
+                    };
+                    prefsArray.Add(existing);
+                }
+                existing["visibility"] = atVisibility;
+            }
+
+            if (changedFields.DefaultReplyRestriction != null || changedFields.DefaultAllowQuotes.HasValue)
+            {
+                var interactionPref = prefsArray.OfType<JsonObject>()
+                    .FirstOrDefault(p => p["$type"]?.GetValue<string>() == "app.bsky.actor.defs#postInteractionSettingsPref");
+                if (interactionPref == null)
+                {
+                    interactionPref = new JsonObject { ["$type"] = "app.bsky.actor.defs#postInteractionSettingsPref" };
+                    prefsArray.Add(interactionPref);
+                }
+
+                var restriction = settings.DefaultReplyRestriction ?? "anyone";
+                if (string.Equals(restriction, "anyone", StringComparison.OrdinalIgnoreCase))
+                {
+                    interactionPref.Remove("threadgateAllowRules");
+                }
+                else if (string.Equals(restriction, "nobody", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(restriction, "none", StringComparison.OrdinalIgnoreCase))
+                {
+                    interactionPref["threadgateAllowRules"] = new JsonArray();
+                }
+                else
+                {
+                    var rules = new JsonArray();
+                    foreach (var part in restriction.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        if (part == "mentioned")
+                            rules.Add(new JsonObject { ["$type"] = "app.bsky.feed.threadgate#mentionRule" });
+                        else if (part == "following")
+                            rules.Add(new JsonObject { ["$type"] = "app.bsky.feed.threadgate#followingRule" });
+                        else if (part == "followers")
+                            rules.Add(new JsonObject { ["$type"] = "app.bsky.feed.threadgate#followerRule" });
+                        else if (part.StartsWith("list:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var listRef = part.Substring(5);
+                            if (listRef.StartsWith("at://", StringComparison.OrdinalIgnoreCase))
+                            {
+                                rules.Add(new JsonObject { ["$type"] = "app.bsky.feed.threadgate#listRule", ["list"] = listRef });
+                            }
+                            else if (Guid.TryParse(listRef, out var listGuid))
+                            {
+                                var dbList = await _unitOfWork.Lists.GetByIdAsync(listGuid);
+                                if (!string.IsNullOrEmpty(dbList?.Uri))
+                                {
+                                    rules.Add(new JsonObject { ["$type"] = "app.bsky.feed.threadgate#listRule", ["list"] = dbList.Uri });
+                                }
+                            }
+                        }
+                    }
+                    interactionPref["threadgateAllowRules"] = rules;
+                }
+
+                var embedRules = new JsonArray();
+                if (settings.DefaultAllowQuotes == false)
+                {
+                    embedRules.Add(new JsonObject { ["$type"] = "app.bsky.feed.postgate#disableRule" });
+                }
+                interactionPref["postgateEmbeddingRules"] = embedRules;
+            }
+
+            var putResponse = await _xrpcProxy.ProxyRequestAsync(
+                user.Did, "app.bsky.actor.putPreferences",
+                new Dictionary<string, string?>(), token,
+                method: "POST", body: new { preferences = prefsArray }, userId: userId, ct: ct);
+
+            if (!putResponse.Success &&
+                (putResponse.StatusCode == 401 ||
+                 (putResponse.StatusCode == 400 && putResponse.Content.Contains("ExpiredToken", StringComparison.OrdinalIgnoreCase))))
+            {
+                token = await GetOrRefreshBlueskyTokenAsync(userId, forceRefresh: true, ct: ct);
+                if (!string.IsNullOrEmpty(token))
+                {
+                    putResponse = await _xrpcProxy.ProxyRequestAsync(
+                        user.Did, "app.bsky.actor.putPreferences",
+                        new Dictionary<string, string?>(), token,
+                        method: "POST", body: new { preferences = prefsArray }, userId: userId, ct: ct);
+                }
+            }
+
+            if (!putResponse.Success)
+            {
+                _logger.LogWarning("[UserService] Failed to push preferences to ATProto for {UserId}: {Status} {Content}",
+                    userId, putResponse.StatusCode, putResponse.Content);
+            }
+            return putResponse.Success;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "[UserService] Error pushing moderation preferences to ATProto for {UserId}", userId);
+            return false;
+        }
     }
 
     public async Task<bool> VerifyDomainAsync(Guid userId, string? handle = null)
