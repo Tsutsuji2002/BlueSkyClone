@@ -130,10 +130,10 @@ const applyFollowStateToPosts = (posts: Post[], identifier: string, isFollowing:
 };
 const getPostIdentityKey = (post?: Partial<Post> | null): string => {
     if (!post) return '';
-    
+
     // Prioritize canonical URI
     if (post.author?.did && post.tid) return `uri:at://${post.author.did}/app.bsky.feed.post/${post.tid}`.toLowerCase();
-    
+
     if (post.uri) return `uri:${post.uri.toLowerCase()}`;
     if (post.tid) return `tid:${post.tid.toLowerCase()}`;
     if (post.id) return `id:${post.id.toLowerCase()}`;
@@ -163,7 +163,7 @@ const dedupePostsByIdentity = (posts: Post[]): Post[] => {
 
 const updateInteractionTruth = (state: PostsState, post: Post, authoritative = false) => {
     if (!post) return;
-    
+
     // 1. Identify all potential keys for this post
     const keys = new Set<string>();
     if (post.uri) {
@@ -175,9 +175,9 @@ const updateInteractionTruth = (state: PostsState, post: Post, authoritative = f
     }
     if (post.id) keys.add(post.id.toLowerCase());
     if (post.tid) keys.add(post.tid.toLowerCase());
-    
+
     // Canonical DID-based URI
-    const canonicalUri = (post.author?.did && post.tid) 
+    const canonicalUri = (post.author?.did && post.tid)
         ? `at://${post.author.did}/app.bsky.feed.post/${post.tid}`.toLowerCase()
         : null;
     if (canonicalUri) keys.add(canonicalUri);
@@ -226,7 +226,7 @@ const updateInteractionTruth = (state: PostsState, post: Post, authoritative = f
             if (post.isReposted) existing.isReposted = true;
             if (post.isBookmarked) existing.isBookmarked = true;
         }
-        
+
         // Update interaction settings
         if (post.replyRestriction !== undefined) existing.replyRestriction = post.replyRestriction;
         if (post.allowQuotes !== undefined) existing.allowQuotes = post.allowQuotes;
@@ -276,7 +276,7 @@ export const fetchTimeline = createAsyncThunk(
             url.searchParams.set('take', String(take));
             if (refresh) url.searchParams.set('refresh', 'true');
 
-            const response = await fetch(url.toString(), { 
+            const response = await fetch(url.toString(), {
                 credentials: 'include'
             });
             if (!response.ok) return rejectWithValue('Failed to fetch timeline');
@@ -285,7 +285,7 @@ export const fetchTimeline = createAsyncThunk(
             if (posts.length > 0) {
                 dispatch(hydrateInteractionsAsync(posts) as any);
             }
-            
+
             return { posts, skip, cursor: null };
         } catch (error: any) {
             return rejectWithValue(error.message);
@@ -461,8 +461,8 @@ export const fetchUserPostsStreaming = (
             }
         }
         flushHydration();
-        
-        onComplete(nextCursor); 
+
+        onComplete(nextCursor);
     } catch (e: any) {
         console.error('[postsSlice] fetchUserPostsStreaming failed:', e);
         onError(e);
@@ -527,16 +527,16 @@ export const updatePost = createAsyncThunk(
 
 export const createPost = createAsyncThunk(
     'posts/createPost',
-    async (postData: { 
-        content: string; 
-        replyTo?: any; 
-        mediaFiles?: File[]; 
-        videoFile?: File; 
-        linkPreview?: any; 
-        gifUrl?: string; 
-        replyToPostId?: string; 
-        rootPostId?: string; 
-        quotePostId?: string; 
+    async (postData: {
+        content: string;
+        replyTo?: any;
+        mediaFiles?: File[];
+        videoFile?: File;
+        linkPreview?: any;
+        gifUrl?: string;
+        replyToPostId?: string;
+        rootPostId?: string;
+        quotePostId?: string;
         labels?: string[];
         replyRestriction?: string;
         allowQuotes?: boolean;
@@ -614,7 +614,7 @@ export const hydrateInteractionsAsync = createAsyncThunk(
     'posts/hydrateInteractions',
     async (posts: Post[], { dispatch, getState }) => {
         if (!posts.length) return [];
-        
+
         const collectUris = (post?: Post | null, set: Set<string> = new Set(), seen: Set<string> = new Set()): Set<string> => {
             if (!post || !post.uri || seen.has(post.uri)) return set;
             seen.add(post.uri);
@@ -884,7 +884,7 @@ export const fetchPostById = createAsyncThunk(
                 extractPosts(data.thread);
                 extractPosts(data.thread);
                 const posts = Array.from(postsMap.values());
-                
+
                 // Set initial flags from bsky viewer if available
                 posts.forEach(p => {
                     if (p.viewer) {
@@ -892,12 +892,12 @@ export const fetchPostById = createAsyncThunk(
                         p.isReposted = !!p.viewer.repost;
                     }
                 });
-                
+
                 return posts;
             }
 
             const mappedPosts = Array.isArray(data) ? data.map((p: any) => mapAtProtoPostToPost(p)) : [mapAtProtoPostToPost(data)];
-            
+
             mappedPosts.forEach(p => {
                 if (p.viewer) {
                     p.isLiked = !!p.viewer.like;
@@ -921,11 +921,11 @@ export const fetchPostReplies = createAsyncThunk(
             );
             if (!response.ok) return rejectWithValue('Failed to fetch replies');
             const data = await response.json();
-            
+
             // Support both { posts, hasMore } shape and plain Post[] for backward compat
             const posts: Post[] = Array.isArray(data) ? data : (data.posts || []);
             const hasMore: boolean = Array.isArray(data) ? posts.length >= take : (data.hasMore ?? false);
-            
+
             return { posts, postId, skip, hasMore };
         } catch (error: any) {
             return rejectWithValue(error.message);
@@ -966,7 +966,7 @@ export const toggleBookmark = createAsyncThunk(
                 method: 'POST',
                 credentials: 'include'
             });
-            
+
             if (!response.ok) return rejectWithValue('Failed to toggle bookmark');
             const data = await response.json();
             if (identifier) {
@@ -1023,10 +1023,10 @@ export const fetchBookmarkedPosts = createAsyncThunk(
             });
             if (!response.ok) return rejectWithValue('Failed to fetch bookmarks');
             const data = await response.json();
-            
-            return { 
-                posts: data.posts.map((p: any) => mapAtProtoPostToPost(p)), 
-                cursor: data.cursor || null 
+
+            return {
+                posts: data.posts.map((p: any) => mapAtProtoPostToPost(p)),
+                cursor: data.cursor || null
             };
         } catch (error: any) {
             return rejectWithValue(error.message);
@@ -1046,9 +1046,9 @@ export const fetchDiscoverPosts = createAsyncThunk(
             const data = await response.json();
             const rawPosts: any[] = Array.isArray(data) ? data : (data.posts || []);
             const posts = rawPosts.map((p: any) => mapAtProtoPostToPost(p));
-            
+
             const hasMore: boolean = Array.isArray(data) ? posts.length >= take : (data.hasMore ?? false);
-            
+
             return { posts, hasMore };
         } catch (error: any) {
             return rejectWithValue(error.message);
@@ -1067,8 +1067,8 @@ export const fetchPostQuotes = createAsyncThunk<
             const params = new URLSearchParams({ uri: postUri, limit: String(limit) });
             if (cursor) params.append('cursor', cursor);
 
-            const response = await fetch(`${API_BASE_URL}/posts/quotes?${params}`, { 
-                credentials: 'include' 
+            const response = await fetch(`${API_BASE_URL}/posts/quotes?${params}`, {
+                credentials: 'include'
             });
             const data = await response.json();
             if (!response.ok) return rejectWithValue(data.message || 'Failed to fetch quotes');
@@ -1098,10 +1098,10 @@ const postsSlice = createSlice({
         },
         updatePostStats: (state, action: PayloadAction<{ uri: string; tid?: string; likesCount: number; repostsCount: number; bookmarksCount: number; repliesCount: number; quotesCount: number; timestamp?: string }>) => {
             const { uri: actionUri, tid, timestamp, ...stats } = action.payload;
-            
+
             // Try to find the canonical truth by all possible identifiers
             const truth = state.interactionTruth[actionUri] || (tid && state.interactionTruth[tid]);
-            
+
             const updateInArray = (arr: Post[]) => {
                 arr.forEach((p: Post) => {
                     recursivelyUpdatePost(p, actionUri, (post) => {
@@ -1241,10 +1241,10 @@ const postsSlice = createSlice({
          */
         updateAuthorInPosts: (state, action: PayloadAction<{ userIdentifier: string; updates: Partial<any> }>) => {
             const { userIdentifier, updates } = action.payload;
-            
+
             console.log('[postsSlice] updateAuthorInPosts called with:', { userIdentifier, updates });
             console.log('[postsSlice] Total posts to check:', state.posts.length);
-            
+
             // Log first post author to see what we're dealing with
             if (state.posts.length > 0 && state.posts[0].author) {
                 console.log('[postsSlice] First post author:', {
@@ -1254,29 +1254,29 @@ const postsSlice = createSlice({
                     username: state.posts[0].author.username
                 });
             }
-            
+
             let updateCount = 0;
-            
+
             const updatePostAuthor = (post: Post) => {
                 // Check if the post author matches the identifier
                 if (post.author) {
                     const authorIdentifiers = identifiersForUser(post.author);
                     const normalizedUserIdentifier = normalizeIdentifier(userIdentifier);
                     const matches = authorIdentifiers.includes(normalizedUserIdentifier);
-                    
+
                     if (matches) {
                         console.log('[postsSlice] Updating author in post:', post.id || post.uri, 'old avatar:', post.author.avatarUrl, 'new avatar:', updates.avatarUrl);
                         post.author = { ...post.author, ...updates };
                         updateCount++;
                     }
                 }
-                
+
                 // Also update repostedBy if it matches
                 if (post.repostedBy && userMatchesIdentifier(post.repostedBy, userIdentifier)) {
                     post.repostedBy = { ...post.repostedBy, ...updates };
                     updateCount++;
                 }
-                
+
                 // Recursively update nested posts
                 if (post.quotePost) {
                     updatePostAuthor(post.quotePost);
@@ -1285,19 +1285,19 @@ const postsSlice = createSlice({
                     updatePostAuthor(post.parentPost);
                 }
             };
-            
+
             // Update all post arrays
             state.posts.forEach(updatePostAuthor);
             state.threadPosts.forEach(updatePostAuthor);
             state.discoverPosts.forEach(updatePostAuthor);
             state.trendingPosts.forEach(updatePostAuthor);
             state.bookmarkedPosts.forEach(updatePostAuthor);
-            
+
             // Update search results
             Object.values(state.searchPostsByTab || {}).forEach((posts: any) => {
                 posts.forEach(updatePostAuthor);
             });
-            
+
             console.log('[postsSlice] Updated', updateCount, 'author references in posts');
         },
         // Optimistic deletion triggered by RTK Query mutation
@@ -1385,7 +1385,7 @@ const postsSlice = createSlice({
                 state.isLoading = false;
                 const { posts, userId, cursor, type } = action.payload;
                 const { skip = 0, take = 20 } = action.meta.arg || {};
-                
+
                 const dedupedFetchedPosts = dedupePostsByIdentity(posts);
                 let appendedCount = 0;
 
@@ -1533,17 +1533,17 @@ const postsSlice = createSlice({
                 const actionUriLower = actionUri.toLowerCase();
                 const existingTruth = state.interactionTruth[actionUriLower];
                 const baseLikesCount = existingTruth?.likesCount ?? currentLikesCount ?? 0;
-                
+
                 // Create a post update object to use with updateInteractionTruth
                 const postUpdate: Partial<Post> = {
                     uri: actionUri,
                     isLiked: !existingTruth?.isLiked,
-                    likesCount: existingTruth?.isLiked 
-                        ? Math.max(0, baseLikesCount - 1) 
+                    likesCount: existingTruth?.isLiked
+                        ? Math.max(0, baseLikesCount - 1)
                         : baseLikesCount + 1,
                     lastInteractedAt: new Date().toISOString()
                 };
-                
+
                 // Find the post in any array to get all its identifiers
                 const findPostInArrays = () => {
                     for (const arr of [state.posts, state.discoverPosts, state.trendingPosts, state.bookmarkedPosts, state.threadPosts]) {
@@ -1552,17 +1552,17 @@ const postsSlice = createSlice({
                     }
                     return null;
                 };
-                
+
                 const foundPost = findPostInArrays();
                 if (foundPost) {
                     postUpdate.id = foundPost.id;
                     postUpdate.tid = foundPost.tid;
                     postUpdate.author = foundPost.author;
                 }
-                
+
                 // Use updateInteractionTruth to ensure all keys are updated
                 updateInteractionTruth(state, postUpdate as Post);
-                
+
                 const updateInArray = (arr: Post[]) => {
                     arr.forEach(p => {
                         recursivelyUpdatePost(p, actionUri, (post) => {
@@ -1581,13 +1581,13 @@ const postsSlice = createSlice({
             .addCase(toggleLike.fulfilled, (state: PostsState, action: PayloadAction<{ uri: string, isLiked: boolean, likeUri?: string, likesCount?: number }>) => {
                 const actionUri = action.payload.uri;
                 state.actionLoading[actionUri] = false;
-                
+
                 const serverIsLiked = action.payload.isLiked;
                 const existingKeys = [actionUri.toLowerCase()];
-                
+
                 // Find any existing truth under this URI
                 const existing = state.interactionTruth[actionUri.toLowerCase()];
-                
+
                 // Create a post update object to use with updateInteractionTruth
                 const postUpdate: Partial<Post> = {
                     uri: actionUri,
@@ -1595,7 +1595,7 @@ const postsSlice = createSlice({
                     likesCount: existing?.likesCount,
                     viewer: { ...existing?.viewer, like: action.payload.likeUri }
                 };
-                
+
                 // Use updateInteractionTruth to ensure all keys are updated
                 updateInteractionTruth(state, postUpdate as Post);
 
@@ -1624,8 +1624,8 @@ const postsSlice = createSlice({
                 state.interactionTruth[actionUri] = {
                     ...state.interactionTruth[actionUri],
                     isLiked: !state.interactionTruth[actionUri]?.isLiked,
-                    likesCount: state.interactionTruth[actionUri]?.isLiked 
-                        ? Math.max(0, (state.interactionTruth[actionUri]?.likesCount || 0) - 1) 
+                    likesCount: state.interactionTruth[actionUri]?.isLiked
+                        ? Math.max(0, (state.interactionTruth[actionUri]?.likesCount || 0) - 1)
                         : (state.interactionTruth[actionUri]?.likesCount || 0) + 1
                 };
 
@@ -1658,8 +1658,8 @@ const postsSlice = createSlice({
                 const postUpdate: Partial<Post> = {
                     uri: actionUri,
                     isReposted: !existingTruth?.isReposted,
-                    repostsCount: existingTruth?.isReposted 
-                        ? Math.max(0, baseRepostsCount - 1) 
+                    repostsCount: existingTruth?.isReposted
+                        ? Math.max(0, baseRepostsCount - 1)
                         : baseRepostsCount + 1,
                     lastInteractedAt: new Date().toISOString()
                 };
@@ -1672,7 +1672,7 @@ const postsSlice = createSlice({
                     }
                     return null;
                 };
-                
+
                 const foundPost = findPostInArrays();
                 if (foundPost) {
                     postUpdate.id = foundPost.id;
@@ -1705,7 +1705,7 @@ const postsSlice = createSlice({
                 const serverIsReposted = action.payload.isReposted;
                 const actionUriLower = actionUri.toLowerCase();
                 const existing = state.interactionTruth[actionUriLower];
-                
+
                 // Create a post update object to use with updateInteractionTruth
                 const postUpdate: Partial<Post> = {
                     uri: actionUri,
@@ -1713,7 +1713,7 @@ const postsSlice = createSlice({
                     repostsCount: existing?.repostsCount,
                     viewer: { ...existing?.viewer, repost: action.payload.repostUri }
                 };
-                
+
                 // Use updateInteractionTruth to ensure all keys are updated
                 updateInteractionTruth(state, postUpdate as Post);
 
@@ -1745,8 +1745,8 @@ const postsSlice = createSlice({
                 state.interactionTruth[actionUri] = {
                     ...state.interactionTruth[actionUri],
                     isReposted: !state.interactionTruth[actionUri]?.isReposted,
-                    repostsCount: state.interactionTruth[actionUri]?.isReposted 
-                        ? Math.max(0, (state.interactionTruth[actionUri]?.repostsCount || 0) - 1) 
+                    repostsCount: state.interactionTruth[actionUri]?.isReposted
+                        ? Math.max(0, (state.interactionTruth[actionUri]?.repostsCount || 0) - 1)
                         : (state.interactionTruth[actionUri]?.repostsCount || 0) + 1
                 };
 
@@ -1896,23 +1896,37 @@ const postsSlice = createSlice({
                 updateInArray(state.trendingPosts);
                 updateInArray(state.bookmarkedPosts);
                 updateInArray(state.threadPosts);
+
+                if (state.bookmarkedFetched) {
+                    if (nextBookmarked) {
+                        if (!state.bookmarkedPosts.some(p => matchesPost(p, actionPost))) {
+                            state.bookmarkedPosts = [
+                                { ...actionPost, isBookmarked: true, bookmarksCount: nextCount },
+                                ...state.bookmarkedPosts
+                            ];
+                        }
+                    } else {
+                        state.bookmarkedPosts = state.bookmarkedPosts.filter(p => !matchesPost(p, actionPost));
+                    }
+                }
             })
             .addCase(toggleBookmark.fulfilled, (state: PostsState, action: PayloadAction<{ uri: string, isBookmarked: boolean, post: Post, bookmarksCount?: number }>) => {
                 const actionUri = action.payload.uri;
                 const truthKey = actionUri.toLowerCase();
                 state.actionLoading[actionUri] = false;
-                
+
                 const serverIsBookmarked = action.payload.isBookmarked;
                 const existing = state.interactionTruth[truthKey];
                 const shouldTrustServerCount = serverIsBookmarked === existing?.isBookmarked;
+                const resolvedCount = (shouldTrustServerCount && action.payload.bookmarksCount !== undefined)
+                    ? action.payload.bookmarksCount
+                    : (existing?.bookmarksCount ?? action.payload.post.bookmarksCount ?? 0);
 
                 updateInteractionTruth(state, {
                     ...action.payload.post,
                     uri: actionUri,
                     isBookmarked: serverIsBookmarked,
-                    bookmarksCount: (shouldTrustServerCount && action.payload.bookmarksCount !== undefined)
-                        ? action.payload.bookmarksCount
-                        : (existing?.bookmarksCount ?? action.payload.post.bookmarksCount ?? 0)
+                    bookmarksCount: resolvedCount
                 }, true);
 
                 const updateInArray = (arr: Post[]) => {
@@ -1930,9 +1944,19 @@ const postsSlice = createSlice({
                 updateInArray(state.bookmarkedPosts);
                 updateInArray(state.threadPosts);
 
-                // If unbookmarked, remove from bookmarkedPosts array
+                // Keep bookmarkedPosts in sync for immediate /saved navigation
                 if (!action.payload.isBookmarked) {
-                    state.bookmarkedPosts = state.bookmarkedPosts.filter(p => p.uri !== action.payload.uri);
+                    state.bookmarkedPosts = state.bookmarkedPosts.filter(p => !matchesPost(p, action.payload.post) && !matchesPost(p, actionUri));
+                } else if (state.bookmarkedFetched && !state.bookmarkedPosts.some(p => matchesPost(p, action.payload.post) || matchesPost(p, actionUri))) {
+                    state.bookmarkedPosts = [
+                        {
+                            ...action.payload.post,
+                            isBookmarked: true,
+                            bookmarksCount: resolvedCount,
+                            lastUpdated: new Date().toISOString()
+                        },
+                        ...state.bookmarkedPosts
+                    ];
                 }
             })
             .addCase(toggleBookmark.rejected, (state: PostsState, action) => {
@@ -1944,11 +1968,13 @@ const postsSlice = createSlice({
                 // Rollback global truth
                 const existingTruth = state.interactionTruth[truthKey];
                 const currentlyBookmarked = existingTruth?.isBookmarked ?? false;
+                const rolledBackBookmarked = !currentlyBookmarked;
                 const currentCount = existingTruth?.bookmarksCount ?? 0;
+                const rolledBackCount = currentlyBookmarked ? Math.max(0, currentCount - 1) : currentCount + 1;
                 updateInteractionTruth(state, {
                     ...actionPost,
-                    isBookmarked: !currentlyBookmarked,
-                    bookmarksCount: currentlyBookmarked ? Math.max(0, currentCount - 1) : currentCount + 1
+                    isBookmarked: rolledBackBookmarked,
+                    bookmarksCount: rolledBackCount
                 }, true);
 
                 // Rollback in arrays
@@ -1966,6 +1992,19 @@ const postsSlice = createSlice({
                 updateInArray(state.trendingPosts);
                 updateInArray(state.bookmarkedPosts);
                 updateInArray(state.threadPosts);
+
+                if (state.bookmarkedFetched) {
+                    if (rolledBackBookmarked) {
+                        if (!state.bookmarkedPosts.some(p => matchesPost(p, actionPost))) {
+                            state.bookmarkedPosts = [
+                                { ...actionPost, isBookmarked: true, bookmarksCount: rolledBackCount },
+                                ...state.bookmarkedPosts
+                            ];
+                        }
+                    } else {
+                        state.bookmarkedPosts = state.bookmarkedPosts.filter(p => !matchesPost(p, actionPost));
+                    }
+                }
             })
             // Fetch Bookmarked Posts
             .addCase(fetchBookmarkedPosts.pending, (state: PostsState, action: any) => {
@@ -1979,7 +2018,38 @@ const postsSlice = createSlice({
                 const { skip } = action.meta.arg || { skip: 0 };
 
                 if (skip === 0) {
-                    state.bookmarkedPosts = action.payload.posts;
+                    const activeInFlightKeys = Object.keys(state.actionLoading)
+                        .filter(k => state.actionLoading[k])
+                        .map(k => k.toLowerCase());
+
+                    const inFlightBookmarked = state.bookmarkedPosts.filter(existingPost => {
+                        const uriK = existingPost.uri?.toLowerCase();
+                        const idK = existingPost.id?.toLowerCase();
+                        const tidK = existingPost.tid?.toLowerCase();
+                        const isMutating = activeInFlightKeys.some(k => k === uriK || k === idK || k === tidK);
+                        if (!isMutating) return false;
+                        const truth =
+                            (uriK ? state.interactionTruth[uriK] : undefined) ||
+                            (idK ? state.interactionTruth[idK] : undefined) ||
+                            (tidK ? state.interactionTruth[tidK] : undefined);
+                        return (truth?.isBookmarked ?? existingPost.isBookmarked) === true
+                            && !action.payload.posts.some((sp: Post) => matchesPost(sp, existingPost));
+                    });
+
+                    const serverFiltered = action.payload.posts.filter((sp: Post) => {
+                        const uriK = sp.uri?.toLowerCase();
+                        const idK = sp.id?.toLowerCase();
+                        const tidK = sp.tid?.toLowerCase();
+                        const isMutating = activeInFlightKeys.some(k => k === uriK || k === idK || k === tidK);
+                        if (!isMutating) return true;
+                        const truth =
+                            (uriK ? state.interactionTruth[uriK] : undefined) ||
+                            (idK ? state.interactionTruth[idK] : undefined) ||
+                            (tidK ? state.interactionTruth[tidK] : undefined);
+                        return truth?.isBookmarked !== false;
+                    });
+
+                    state.bookmarkedPosts = [...inFlightBookmarked, ...serverFiltered];
                 } else {
                     const existingUris = new Set(state.bookmarkedPosts.map((p: Post) => p.uri));
                     const newPosts = action.payload.posts.filter((p: Post) => !existingUris.has(p.uri));
@@ -2035,7 +2105,7 @@ const postsSlice = createSlice({
                 state.isLoading = false;
                 const { skip, tab = 'top' } = action.meta.arg;
                 let newPostsCount = 0;
-                
+
                 if (!state.searchPostsByTab) state.searchPostsByTab = {};
                 if (!state.searchHasMoreByTab) state.searchHasMoreByTab = {};
                 if (!state.searchFetchedByTab) state.searchFetchedByTab = {};
@@ -2072,7 +2142,7 @@ const postsSlice = createSlice({
             .addCase(fetchPostReplies.fulfilled, (state: PostsState, action: any) => {
                 state.isRepliesLoading = false;
                 const { posts: fetchedPosts } = action.payload;
-                
+
                 fetchedPosts.forEach((fetchedPost: Post) => {
                     // Deduplicate by URI or ID
                     const index = state.threadPosts.findIndex(p =>
@@ -2371,8 +2441,8 @@ const postsSlice = createSlice({
             // Cross-slice Interaction Synchronization (Feeds and Lists)
             .addMatcher(
                 (action) => action.type.endsWith('/fulfilled') && (
-                    action.type.includes('feeds/fetchPosts') || 
-                    action.type.includes('feeds/hydratePosts') || 
+                    action.type.includes('feeds/fetchPosts') ||
+                    action.type.includes('feeds/hydratePosts') ||
                     action.type.includes('feeds/fetchFeedPosts') ||
                     action.type.includes('lists/fetchListFeed') ||
                     action.type.includes('posts/fetchTimeline') ||
@@ -2435,9 +2505,9 @@ const postsSlice = createSlice({
                 (state, action) => {
                     const updatedUser = action.payload;
                     if (!updatedUser) return;
-                    
+
                     console.log('[postsSlice] Profile update detected, updating all post authors');
-                    
+
                     const updates = {
                         displayName: updatedUser.displayName,
                         avatarUrl: updatedUser.avatarUrl || updatedUser.avatar,
@@ -2445,7 +2515,7 @@ const postsSlice = createSlice({
                         coverImage: updatedUser.coverImage,
                         bio: updatedUser.bio,
                     };
-                    
+
                     // Try all possible identifiers
                     const identifiers = [
                         updatedUser.did,
@@ -2453,9 +2523,9 @@ const postsSlice = createSlice({
                         updatedUser.id,
                         updatedUser.username
                     ].filter(Boolean);
-                    
+
                     let totalUpdated = 0;
-                    
+
                     const updatePostAuthor = (post: any, userIdentifier: string) => {
                         if (post.author && userMatchesIdentifier(post.author, userIdentifier)) {
                             post.author = { ...post.author, ...updates };
@@ -2468,7 +2538,7 @@ const postsSlice = createSlice({
                         if (post.quotePost) updatePostAuthor(post.quotePost, userIdentifier);
                         if (post.parentPost) updatePostAuthor(post.parentPost, userIdentifier);
                     };
-                    
+
                     // Update all post arrays for each identifier
                     identifiers.forEach(identifier => {
                         if (identifier) {
@@ -2482,7 +2552,7 @@ const postsSlice = createSlice({
                             });
                         }
                     });
-                    
+
                     console.log('[postsSlice] Profile update: Updated', totalUpdated, 'author references');
                 }
             );

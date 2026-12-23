@@ -3552,6 +3552,15 @@ public class UserService : IUserService
 
             if (string.IsNullOrEmpty(refreshToken)) return null;
 
+            if (!forceRefresh)
+            {
+                var cooldown = await _distributedCache.GetStringAsync($"BlueskyRefreshCooldown_{userId}");
+                if (!string.IsNullOrEmpty(cooldown))
+                {
+                    return null;
+                }
+            }
+
             try
             {
                 using var httpClient = _httpClientFactory.CreateClient();
@@ -3643,6 +3652,14 @@ public class UserService : IUserService
             catch (Exception ex)
             {
                 _logger.LogError(ex, "[GetOrRefreshBlueskyTokenAsync] Error refreshing Bluesky token for {UserId}", userId);
+                try
+                {
+                    await _distributedCache.SetStringAsync($"BlueskyRefreshCooldown_{userId}", "1", new DistributedCacheEntryOptions
+                    {
+                        AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(30)
+                    });
+                }
+                catch { }
                 return null;
             }
         }

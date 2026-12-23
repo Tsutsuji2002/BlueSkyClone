@@ -1156,7 +1156,10 @@ public class PostService : IPostService
                 return posts;
             }
 
-            token ??= viewerId != Guid.Empty ? await _userService.GetOrRefreshBlueskyTokenAsync(viewerId) : null;
+            if (!skipDeepResolution)
+            {
+                token ??= viewerId != Guid.Empty ? await _userService.GetOrRefreshBlueskyTokenAsync(viewerId) : null;
+            }
             
             using var ctsTotal = new CancellationTokenSource(TimeSpan.FromSeconds(8)); // Reduced to 8s for snappier response
             _logger.LogInformation("[EnrichAndFilterPostsAsync] Start: PostsCount={Count}, ViewerId={ViewerId}, HasToken={HasToken}", 
@@ -1280,7 +1283,8 @@ public class PostService : IPostService
                 foreach (var p in posts) SyncAuthorIdRecursive(p);
             }
 
-            var postIdsList = posts.Select(p => p.Id).ToList();
+            var postIdsList = posts.Select(p => p.Id).Where(id => id != Guid.Empty).Distinct().ToList();
+            var postByIdMap = posts.Where(p => p.Id != Guid.Empty).GroupBy(p => p.Id).ToDictionary(g => g.Key, g => g.First());
             var postUrisList = posts.Where(p => !string.IsNullOrEmpty(p.Uri)).Select(p => p.Uri!.ToLower()).ToList();
             var postRkeysList = postRkeys.Distinct().ToList();
 
@@ -1533,18 +1537,48 @@ public class PostService : IPostService
                 ? RunInParallel((uow, ct) => uow.Follows.Query().Where(f => f.FollowingId == viewerId).Select(f => f.FollowerId).ToListAsync(ct))
                 : Task.FromResult(new List<Guid>());
 
-            var likedItemsTask = viewerId != Guid.Empty
-                ? RunInParallel((uow, ct) => uow.Likes.Query()
-                    .Where(l => l.UserId == viewerId && (postIdsList.Contains(l.PostId) || (l.Post != null && l.Post.Uri != null && postUrisList.Contains(l.Post.Uri)) || (l.Post != null && l.Post.Tid != null && postRkeysList.Contains(l.Post.Tid))))
-                    .Select(l => new PostInteractionItem { PostId = l.PostId, Uri = l.Post!.Uri, SubjectTid = l.Post!.Tid, InteractionUri = l.Uri ?? "" })
-                    .ToListAsync(ct))
+            var likedItemsTask = (viewerId != Guid.Empty && postIdsList.Count > 0)
+                ? RunInParallel(async (uow, ct) =>
+                {
+                    var rows = await uow.Likes.Query()
+                        .AsNoTracking()
+                        .Where(l => l.UserId == viewerId && postIdsList.Contains(l.PostId))
+                        .Select(l => new { l.PostId, InteractionUri = l.Uri ?? "" })
+                        .ToListAsync(ct);
+                    return rows.Select(l =>
+                    {
+                        postByIdMap.TryGetValue(l.PostId, out var matched);
+                        return new PostInteractionItem
+                        {
+                            PostId = l.PostId,
+                            Uri = matched?.Uri,
+                            SubjectTid = matched?.Tid,
+                            InteractionUri = l.InteractionUri
+                        };
+                    }).ToList();
+                })
                 : Task.FromResult(new List<PostInteractionItem>());
 
-            var repostItemsTask = viewerId != Guid.Empty
-                ? RunInParallel((uow, ct) => uow.Reposts.Query()
-                    .Where(r => r.UserId == viewerId && (postIdsList.Contains(r.PostId) || (r.Post != null && r.Post.Uri != null && postUrisList.Contains(r.Post.Uri)) || (r.Post != null && r.Post.Tid != null && postRkeysList.Contains(r.Post.Tid))))
-                    .Select(r => new PostInteractionItem { PostId = r.PostId, Uri = r.Post!.Uri, SubjectTid = r.Post!.Tid, InteractionUri = r.Uri ?? "" })
-                    .ToListAsync(ct))
+            var repostItemsTask = (viewerId != Guid.Empty && postIdsList.Count > 0)
+                ? RunInParallel(async (uow, ct) =>
+                {
+                    var rows = await uow.Reposts.Query()
+                        .AsNoTracking()
+                        .Where(r => r.UserId == viewerId && postIdsList.Contains(r.PostId))
+                        .Select(r => new { r.PostId, InteractionUri = r.Uri ?? "" })
+                        .ToListAsync(ct);
+                    return rows.Select(r =>
+                    {
+                        postByIdMap.TryGetValue(r.PostId, out var matched);
+                        return new PostInteractionItem
+                        {
+                            PostId = r.PostId,
+                            Uri = matched?.Uri,
+                            SubjectTid = matched?.Tid,
+                            InteractionUri = r.InteractionUri
+                        };
+                    }).ToList();
+                })
                 : Task.FromResult(new List<PostInteractionItem>());
 
             var followingUrisTask = viewerId != Guid.Empty
@@ -1588,27 +1622,53 @@ public class PostService : IPostService
                     .ToListAsync(ct))
                 : Task.FromResult(new List<Guid>());
 
-            var bookmarksTask = viewerId != Guid.Empty
-                ? RunInParallel((uow, ct) => uow.Bookmarks.Query().Where(b => b.UserId == viewerId).Select(b => new BookmarkItem { PostId = b.PostId, Tid = b.Tid, Uri = b.Post!.Uri }).ToListAsync(ct))
+            var bookmarksTask = (viewerId != Guid.Empty && postIdsList.Count > 0)
+                ? RunInParallel(async (uow, ct) =>
+                {
+                    var rows = await uow.Bookmarks.Query()
+                        .AsNoTracking()
+                        .Where(b => b.UserId == viewerId && postIdsList.Contains(b.PostId))
+                        .Select(b => new { b.PostId, b.Tid })
+                        .ToListAsync(ct);
+                    return rows.Select(b =>
+                    {
+                        postByIdMap.TryGetValue(b.PostId, out var matched);
+                        return new BookmarkItem
+                        {
+                            PostId = b.PostId,
+                            Tid = matched?.Tid ?? b.Tid,
+                            Uri = matched?.Uri
+                        };
+                    }).ToList();
+                })
                 : Task.FromResult(new List<BookmarkItem>());
 
             var blockingUrisTask = viewerId != Guid.Empty
-                ? RunInParallel((uow, ct) => uow.Blocks.Query().Where(b => b.UserId == viewerId).ToDictionaryAsync(b => b.BlockedUserId, b => $"at://local/app.bsky.graph.block/{b.BlockedUserId}", ct))
+                ? RunInParallel((uow, ct) => uow.Blocks.Query().AsNoTracking().Where(b => b.UserId == viewerId).ToDictionaryAsync(b => b.BlockedUserId, b => $"at://local/app.bsky.graph.block/{b.BlockedUserId}", ct))
                 : Task.FromResult(new Dictionary<Guid, string>());
 
             var viewerUserTask = viewerId != Guid.Empty 
                 ? RunInParallel((uow, ct) => uow.Users.GetByIdAsync(viewerId)) 
                 : Task.FromResult((User?)null);
 
-            var localLikesCountsTask = RunInParallel((uow, ct) => uow.Likes.Query().Where(l => postIdsList.Contains(l.PostId)).GroupBy(l => l.PostId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct));
-            var localRepostsCountsTask = RunInParallel((uow, ct) => uow.Reposts.Query().Where(r => postIdsList.Contains(r.PostId)).GroupBy(r => r.PostId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct));
-            var localBookmarksCountsTask = RunInParallel((uow, ct) => uow.Bookmarks.Query().Where(b => postIdsList.Contains(b.PostId)).GroupBy(b => b.PostId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct));
-            var localRepliesCountsTask = RunInParallel((uow, ct) => uow.Posts.Query().Where(p => p.ReplyToPostId != null && postIdsList.Contains(p.ReplyToPostId.Value)).GroupBy(p => p.ReplyToPostId).Select(g => new { Id = g.Key!.Value, Count = g.Count() }).ToDictionaryAsync(x => x.Id, x => x.Count, ct));
-            var localQuotesCountsTask = RunInParallel((uow, ct) => uow.Posts.Query().Where(p => p.QuotePostId != null && postIdsList.Contains(p.QuotePostId.Value)).GroupBy(p => p.QuotePostId).Select(g => new { Id = g.Key!.Value, Count = g.Count() }).ToDictionaryAsync(x => x.Id, x => x.Count, ct));
-            var localBookmarksCountsByUriTask = RunInParallel((uow, ct) => uow.Bookmarks.Query().Where(b => b.Post != null && b.Post.Uri != null && postUrisList.Contains(b.Post.Uri)).GroupBy(b => b.Post.Uri!).Select(g => new { Uri = g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Uri, x => x.Count, ct));
+            var localLikesCountsTask = postIdsList.Count > 0
+                ? RunInParallel((uow, ct) => uow.Likes.Query().AsNoTracking().Where(l => postIdsList.Contains(l.PostId)).GroupBy(l => l.PostId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct))
+                : Task.FromResult(new Dictionary<Guid, int>());
+            var localRepostsCountsTask = postIdsList.Count > 0
+                ? RunInParallel((uow, ct) => uow.Reposts.Query().AsNoTracking().Where(r => postIdsList.Contains(r.PostId)).GroupBy(r => r.PostId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct))
+                : Task.FromResult(new Dictionary<Guid, int>());
+            var localBookmarksCountsTask = postIdsList.Count > 0
+                ? RunInParallel((uow, ct) => uow.Bookmarks.Query().AsNoTracking().Where(b => postIdsList.Contains(b.PostId)).GroupBy(b => b.PostId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct))
+                : Task.FromResult(new Dictionary<Guid, int>());
+            var localRepliesCountsTask = postIdsList.Count > 0
+                ? RunInParallel((uow, ct) => uow.Posts.Query().AsNoTracking().Where(p => p.ReplyToPostId != null && postIdsList.Contains(p.ReplyToPostId.Value)).GroupBy(p => p.ReplyToPostId).Select(g => new { Id = g.Key!.Value, Count = g.Count() }).ToDictionaryAsync(x => x.Id, x => x.Count, ct))
+                : Task.FromResult(new Dictionary<Guid, int>());
+            var localQuotesCountsTask = postIdsList.Count > 0
+                ? RunInParallel((uow, ct) => uow.Posts.Query().AsNoTracking().Where(p => p.QuotePostId != null && postIdsList.Contains(p.QuotePostId.Value)).GroupBy(p => p.QuotePostId).Select(g => new { Id = g.Key!.Value, Count = g.Count() }).ToDictionaryAsync(x => x.Id, x => x.Count, ct))
+                : Task.FromResult(new Dictionary<Guid, int>());
 
             var userSettingsTask = viewerId != Guid.Empty
-                ? RunInParallel((uow, ct) => uow.UserSettings.Query().FirstOrDefaultAsync(s => s.UserId == viewerId, ct))
+                ? RunInParallel((uow, ct) => uow.UserSettings.Query().AsNoTracking().FirstOrDefaultAsync(s => s.UserId == viewerId, ct))
                 : Task.FromResult((UserSetting?)null);
 
             await Task.WhenAll(
@@ -1616,7 +1676,7 @@ public class PostService : IPostService
                 mutedWordsTask, mutedAccountsTask, blockedUserIdsTask, blockedByUserIdsTask, hiddenRepostUserIdsTask,
                 subModListsTask, bookmarksTask, blockingUrisTask, viewerUserTask,
                 localLikesCountsTask, localRepostsCountsTask, localBookmarksCountsTask, 
-                localRepliesCountsTask, localQuotesCountsTask, localBookmarksCountsByUriTask, userSettingsTask
+                localRepliesCountsTask, localQuotesCountsTask, userSettingsTask
             );
 
             var usersFollowingViewerIds = await followersTask;
@@ -1638,10 +1698,9 @@ public class PostService : IPostService
             var localBookmarksCounts = await localBookmarksCountsTask;
             var localRepliesCounts = await localRepliesCountsTask;
             var localQuotesCounts = await localQuotesCountsTask;
-            var localBookmarksCountsByUriResult = await localBookmarksCountsByUriTask;
             var userSettings = await userSettingsTask;
 
-            var localBookmarksCountsByUri = localBookmarksCountsByUriResult.ToDictionary(x => x.Key.ToLowerInvariant(), x => x.Value);
+            var localBookmarksCountsByUri = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
             // Map followed DIDs
             var followedDidToUri = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -7079,18 +7138,20 @@ public class PostService : IPostService
     {
         _logger.LogInformation("[PostService] GetBookmarkedPostsAsync: Fetching bookmarks for UserId: {UserId}, skip={Skip}, take={Take}", userId, skip, take);
 
-        // 1. Versioned Distributed Cache Check (60s TTL; invalidated cleanly by bookmarks:ver:{userId})
+        // 1. Versioned Distributed Cache Check (60s TTL; 500ms Redis timeout so cache hiccups never stall)
         string cacheVersion = "0";
         try
         {
-            cacheVersion = await _distributedCache.GetStringAsync($"bookmarks:ver:{userId}") ?? "0";
+            using var verCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+            cacheVersion = await _distributedCache.GetStringAsync($"bookmarks:ver:{userId}", verCts.Token) ?? "0";
         }
         catch { }
 
-        var cacheKey = $"bookmarks:v3:{userId}:v{cacheVersion}:{skip}:{take}";
+        var cacheKey = $"bookmarks:v4:{userId}:v{cacheVersion}:{skip}:{take}";
         try
         {
-            var cachedJson = await _distributedCache.GetStringAsync(cacheKey);
+            using var cacheCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+            var cachedJson = await _distributedCache.GetStringAsync(cacheKey, cacheCts.Token);
             if (!string.IsNullOrEmpty(cachedJson))
             {
                 var cachedDto = System.Text.Json.JsonSerializer.Deserialize<PagedPostDto>(cachedJson);
@@ -7106,46 +7167,60 @@ public class PostService : IPostService
             _logger.LogWarning(ex, "[GetBookmarkedPostsAsync] Cache read error for key {CacheKey}", cacheKey);
         }
 
-        // 2. Fetch local bookmark records
-        var total = await _unitOfWork.Bookmarks.Query()
+        // 2. Fetch paged bookmark PostIds using IX_Bookmarks_UserId_CreatedAt (skip+take+1 avoids a second COUNT query when on last page)
+        var pageRefs = await _unitOfWork.Bookmarks.Query()
             .AsNoTracking()
             .Where(b => b.UserId == userId)
-            .CountAsync();
-
-        var bookmarkedPosts = await _unitOfWork.Bookmarks.Query()
-            .Where(b => b.UserId == userId)
-            .Include(b => b.Post)
-                .ThenInclude(p => p.Author)
-            .Include(b => b.Post)
-                .ThenInclude(p => p.PostMedia)
-            .Include(b => b.Post)
-                .ThenInclude(p => p.LinkPreview)
-            .Include(b => b.Post)
-                .ThenInclude(p => p.QuotePost).ThenInclude(qp => qp!.Author)
-            .Include(b => b.Post)
-                .ThenInclude(p => p.QuotePost).ThenInclude(qp => qp!.PostMedia)
-            .Include(b => b.Post)
-                .ThenInclude(p => p.QuotePost).ThenInclude(qp => qp!.LinkPreview)
-            .Include(b => b.Post)
-                .ThenInclude(p => p.ReplyToPost).ThenInclude(rp => rp!.Author)
-            .AsNoTracking()
-            .AsSplitQuery()
             .OrderByDescending(b => b.CreatedAt)
             .Skip(skip)
-            .Take(take)
-            .Select(b => b.Post)
-            .Where(p => p != null)
+            .Take(take + 1)
+            .Select(b => new { b.PostId })
             .ToListAsync();
 
-        var postDtos = bookmarkedPosts.Select(MapToDto).ToList();
+        var hasMore = pageRefs.Count > take;
+        var pagePostIds = pageRefs.Take(take).Select(x => x.PostId).ToList();
+        if (pagePostIds.Count == 0)
+        {
+            return new PagedPostDto { Posts = new List<PostDto>(), Cursor = null };
+        }
 
-        // 3. On-demand Remote Hydration: Check ONLY for genuine stub posts needing real text/media/author
-        var token = userId != Guid.Empty ? await _userService.GetOrRefreshBlueskyTokenAsync(userId, false) : null;
+        // Fetch full Posts directly by PK so EF Core keeps every Include (Select(b => b.Post) would drop Includes!)
+        var loadedPosts = await _unitOfWork.Posts.Query()
+            .Where(p => pagePostIds.Contains(p.Id))
+            .Include(p => p.Author)
+            .Include(p => p.PostMedia)
+            .Include(p => p.LinkPreview)
+            .Include(p => p.QuotePost).ThenInclude(qp => qp!.Author)
+            .Include(p => p.QuotePost).ThenInclude(qp => qp!.PostMedia)
+            .Include(p => p.QuotePost).ThenInclude(qp => qp!.LinkPreview)
+            .Include(p => p.ReplyToPost).ThenInclude(rp => rp!.Author)
+            .AsNoTracking()
+            .AsSplitQuery()
+            .ToListAsync();
+
+        var postsById = loadedPosts.ToDictionary(p => p.Id);
+        var orderedPosts = pagePostIds
+            .Where(id => postsById.ContainsKey(id))
+            .Select(id => postsById[id])
+            .ToList();
+
+        var postDtos = orderedPosts.Select(MapToDto).ToList();
+
+        // 3. On-demand Remote Hydration: read cached token only (NEVER block 8-16s on token refresh)
+        string? token = null;
+        try
+        {
+            using var tokCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(400));
+            token = userId != Guid.Empty ? await _distributedCache.GetStringAsync($"BlueskyToken_{userId}", tokCts.Token) : null;
+        }
+        catch { }
+
         var stubDtos = postDtos
             .Where(p => !string.IsNullOrEmpty(p.Uri) && p.Uri.StartsWith("at://") && (
                 p.Content == "[Remote interaction...]" ||
                 (string.IsNullOrWhiteSpace(p.Content) && (p.Media == null || p.Media.Count == 0) && p.QuotePost == null) ||
                 p.Author == null ||
+                p.Author.Handle == "unknown" ||
                 string.IsNullOrEmpty(p.Author.Handle) ||
                 p.Author.Handle == p.Author.Did))
             .ToList();
@@ -7169,7 +7244,7 @@ public class PostService : IPostService
                 {
                     res = await hydrateClient.GetAsync($"https://public.api.bsky.app/xrpc/app.bsky.feed.getPosts?{queryStr}");
                 }
-                
+
                 if (res.IsSuccessStatusCode)
                 {
                     var jsonContent = await res.Content.ReadAsStringAsync();
@@ -7187,25 +7262,35 @@ public class PostService : IPostService
                         {
                             if (!string.IsNullOrEmpty(postDtos[i].Uri) && fetchedDict.TryGetValue(postDtos[i].Uri!, out var hydrated))
                             {
+                                hydrated.Id = postDtos[i].Id;
                                 hydrated.IsBookmarked = true;
                                 hydrated.BookmarksCount = Math.Max(postDtos[i].BookmarksCount, 1);
                                 postDtos[i] = hydrated;
                             }
                         }
 
-                        // Background task: Sync thread nodes into DB so future reads have full post content stored locally
+                        // Persist fetched posts in background without launching heavy thread-crawl HTTP floods
+                        var rawPostsJsonCopy = jsonContent;
                         _ = Task.Run(async () =>
                         {
                             try
                             {
-                                foreach (var uri in stubUris)
+                                using var scope = _scopeFactory.CreateScope();
+                                var bgPostService = (PostService)scope.ServiceProvider.GetRequiredService<IPostService>();
+                                var jObj = Newtonsoft.Json.Linq.JObject.Parse(rawPostsJsonCopy);
+                                if (jObj["posts"] is Newtonsoft.Json.Linq.JArray postsArr)
                                 {
-                                    await SyncRemoteThreadToDbAsync(uri);
+                                    foreach (var pNode in postsArr)
+                                    {
+                                        await bgPostService.IngestPostNodeAsync(pNode, autoSave: false);
+                                    }
+                                    var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                                    await uow.CompleteAsync();
                                 }
                             }
                             catch (Exception ex)
                             {
-                                _logger.LogWarning(ex, "[GetBookmarkedPostsAsync] Background thread sync failed");
+                                _logger.LogWarning(ex, "[GetBookmarkedPostsAsync] Background stub persistence failed");
                             }
                         });
                     }
@@ -7217,20 +7302,76 @@ public class PostService : IPostService
             }
         }
 
-        // 4. Fast Enrichment with skipDeepResolution=true to avoid redundant 10s AppView/DB ingestion stalls
-        var enriched = await EnrichAndFilterPostsAsync(postDtos, userId, token, false, true, false, skipDeepResolution: true);
+        // 4. Lightweight single-scope enrichment for these paged posts (NO 21-query fanout, NO AppView lock)
+        var dtoIds = postDtos.Select(p => p.Id).Where(id => id != Guid.Empty).Distinct().ToList();
+        var authorIds = postDtos.Select(p => p.Author?.Id ?? Guid.Empty).Where(id => id != Guid.Empty).Distinct().ToList();
 
-        foreach (var p in enriched)
+        var userLikes = dtoIds.Count > 0
+            ? await _unitOfWork.Likes.Query().AsNoTracking()
+                .Where(l => l.UserId == userId && dtoIds.Contains(l.PostId))
+                .ToDictionaryAsync(l => l.PostId, l => l.Uri ?? "local")
+            : new Dictionary<Guid, string>();
+
+        var userReposts = dtoIds.Count > 0
+            ? await _unitOfWork.Reposts.Query().AsNoTracking()
+                .Where(r => r.UserId == userId && dtoIds.Contains(r.PostId))
+                .ToDictionaryAsync(r => r.PostId, r => r.Uri ?? "local")
+            : new Dictionary<Guid, string>();
+
+        var bookmarkCounts = dtoIds.Count > 0
+            ? await _unitOfWork.Bookmarks.Query().AsNoTracking()
+                .Where(b => dtoIds.Contains(b.PostId))
+                .GroupBy(b => b.PostId)
+                .Select(g => new { g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Key, x => x.Count)
+            : new Dictionary<Guid, int>();
+
+        var followingAuthorMap = authorIds.Count > 0
+            ? await _unitOfWork.Follows.Query().AsNoTracking()
+                .Where(f => f.FollowerId == userId && authorIds.Contains(f.FollowingId))
+                .ToDictionaryAsync(f => f.FollowingId, f => f.Uri ?? "local")
+            : new Dictionary<Guid, string>();
+
+        foreach (var p in postDtos)
+        {
             p.IsBookmarked = true;
+            p.BookmarksCount = bookmarkCounts.TryGetValue(p.Id, out var bCnt)
+                ? Math.Max(bCnt, Math.Max(p.BookmarksCount, 1))
+                : Math.Max(p.BookmarksCount, 1);
 
-        var hasMore = (skip + take) < total;
+            p.Viewer ??= new PostViewerDto();
+            if (userLikes.TryGetValue(p.Id, out var likeUri))
+            {
+                p.IsLiked = true;
+                p.Viewer.Like = likeUri;
+            }
+            if (userReposts.TryGetValue(p.Id, out var repostUri))
+            {
+                p.IsReposted = true;
+                p.Viewer.Repost = repostUri;
+            }
+
+            if (p.Author != null && followingAuthorMap.TryGetValue(p.Author.Id, out var followUri))
+            {
+                p.Author.IsFollowing = true;
+                p.Author.FollowingReference = followUri;
+                p.Author.Viewer ??= new AuthorViewerDto();
+                p.Author.Viewer.Following = followUri;
+            }
+        }
+
         var nextCursor = hasMore ? Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes((skip + take).ToString())) : null;
-        var resultDto = new PagedPostDto { Posts = enriched, Cursor = nextCursor };
+        var resultDto = new PagedPostDto { Posts = postDtos, Cursor = nextCursor };
 
-        // 5. Cache result for 60 seconds
+        // 5. Cache result for 60 seconds (500ms cap)
         try
         {
-            await _distributedCache.SetStringAsync(cacheKey, System.Text.Json.JsonSerializer.Serialize(resultDto), new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(60) });
+            using var writeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+            await _distributedCache.SetStringAsync(
+                cacheKey,
+                System.Text.Json.JsonSerializer.Serialize(resultDto),
+                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(60) },
+                writeCts.Token);
         }
         catch { }
 

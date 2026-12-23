@@ -20,11 +20,12 @@ const SavedPage: React.FC = () => {
     const { bookmarkedPosts, bookmarkedLoading, bookmarkedFetched, hasMore, bookmarkedError } = useAppSelector((state) => state.posts);
 
     useEffect(() => {
-        if (!bookmarkedFetched && !bookmarkedLoading) {
+        if (!bookmarkedLoading) {
             const dynamicTake = getDynamicBatchSize(250);
             dispatch(fetchBookmarkedPosts({ skip: 0, take: dynamicTake }));
         }
-    }, [dispatch, bookmarkedFetched, bookmarkedLoading]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [dispatch]);
 
     const handleLoadMore = () => {
         const dynamicTake = getDynamicBatchSize(250);
