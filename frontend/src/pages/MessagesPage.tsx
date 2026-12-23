@@ -9,6 +9,8 @@ import { FiSearch, FiMenu, FiArrowLeft, FiMoreHorizontal } from 'react-icons/fi'
 import { useTranslation } from 'react-i18next';
 import { openMobileMenu } from '../redux/slices/modalsSlice';
 import { RootState } from '../redux/store';
+import { useGetSettingsQuery } from '../redux/api/authApi';
+import { formatChatNotificationSummary } from '../utils/notificationPreferences';
 import LoadingIndicator from '../components/common/LoadingIndicator';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import ChatSearchModal from '../components/modals/ChatSearchModal';
@@ -21,12 +23,13 @@ const MessagesPage: React.FC = () => {
     const dispatch = useAppDispatch();
     const { t } = useTranslation();
     const { conversations, isConversationsLoading, hasMoreConversations, conversationsCursor, isLoadingMoreConversations, requestConversations, isRequestConversationsLoading } = useAppSelector((state: RootState) => state.messages);
-    const { user: currentUser } = useAppSelector((state: RootState) => state.auth);
+    const { user: currentUser, settings: authSettings } = useAppSelector((state: RootState) => state.auth);
     const { conversationId } = useParams<{ conversationId: string }>();
     
     // Determine current view from route
     const isInboxView = location.pathname === '/messages/inbox';
     const isSettingsView = location.pathname === '/messages/settings';
+    useGetSettingsQuery({ sync: true }, { skip: !isSettingsView, refetchOnMountOrArgChange: true });
     const isGroupSettingsView = location.pathname.includes('/settings') && conversationId;
     const isChatView = !!conversationId && !isGroupSettingsView;
 
@@ -148,82 +151,188 @@ const MessagesPage: React.FC = () => {
                 </h1>
             </div>
             
-            <div className="flex-1 overflow-y-auto no-scrollbar pt-5 pb-20">
-                <div className="px-5 space-y-6">
-                    <section>
-                        <h2 className="text-[15px] font-bold text-gray-900 dark:text-white mb-1">
+            <div className="flex-1 overflow-y-auto no-scrollbar py-5">
+                <div className="flex flex-col gap-3">
+                    <section className="px-5">
+                        <h2 className="text-[15px] leading-[20px] tracking-[0.25px] font-semibold text-black dark:text-white pb-1">
                             {t('messages.settings.allow_dm', 'Allow direct messages from')}
                         </h2>
-                        <p className="text-[13.1px] text-[#232e3e] dark:text-[#667b99] leading-[17px] mb-3">
+                        <p className="text-[13.1px] leading-[17px] tracking-[0.25px] text-[#232e3e] dark:text-[#667b99] pb-3">
                             {t('messages.settings.allow_dm_desc', 'You can continue ongoing conversations regardless of which setting you choose.')}
                         </p>
                         
-                        <div className="space-y-px">
-                            {(['all', 'following', 'none'] as const).map((val) => (
-                                <button
-                                    key={val}
-                                    onClick={() => handleUpdateDmSetting(val)}
-                                    disabled={isSavingSettings}
-                                    className={`w-full flex flex-row items-center gap-2 p-3 rounded-full transition-all disabled:opacity-60 ${allowIncoming === val ? 'bg-[#e5f0ff] dark:bg-primary-900/30' : 'hover:bg-gray-100 dark:hover:bg-white/5'}`}
-                                >
-                                    <div className={`flex items-center justify-center h-[25px] w-[25px] rounded-full border transition-all ${allowIncoming === val ? 'bg-[#006aff] border-[#006aff]' : 'bg-[#f9fafb] dark:bg-dark-surface border-[#dce2ea] dark:border-dark-border'}`}>
-                                        {allowIncoming === val && <div className="h-3 w-3 bg-white rounded-full" />}
-                                    </div>
-                                    <span className={`text-[15px] font-medium ${allowIncoming === val ? 'text-black dark:text-white' : 'text-[#232e3e] dark:text-dark-text'}`}>
-                                        {val === 'all' ? t('messages.settings.everyone', 'Everyone') : 
-                                         val === 'following' ? t('messages.settings.following', 'People I follow') : 
-                                         t('messages.settings.none', 'No one')}
-                                    </span>
-                                </button>
-                            ))}
+                        <div role="radiogroup" aria-label={t('messages.settings.allow_dm', 'Allow direct messages from')} className="w-full">
+                            {(['all', 'following', 'none'] as const).map((val) => {
+                                const label = val === 'all'
+                                    ? t('messages.settings.everyone', 'Everyone')
+                                    : val === 'following'
+                                        ? t('messages.settings.following', 'People I follow')
+                                        : t('messages.settings.none', 'No one');
+                                const checked = allowIncoming === val;
+                                return (
+                                    <button
+                                        key={val}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={checked}
+                                        aria-label={label}
+                                        onClick={() => handleUpdateDmSetting(val)}
+                                        disabled={isSavingSettings}
+                                        className={`w-full flex flex-row items-center gap-2 p-3 rounded-full transition-colors disabled:opacity-60 ${checked ? 'bg-[#e5f0ff] dark:bg-primary-900/30' : 'hover:bg-gray-100 dark:hover:bg-white/5'}`}
+                                    >
+                                        <div className={`relative flex items-center justify-center h-[25px] w-[25px] rounded-full border transition-colors ${checked ? 'bg-[#006aff] border-[#006aff]' : 'bg-[#f9fafb] dark:bg-dark-surface border-[#dce2ea] dark:border-dark-border'}`}>
+                                            {checked && <div className="h-3 w-3 bg-white rounded-full" />}
+                                        </div>
+                                        <span className={`text-[15px] leading-[17px] tracking-[0.25px] font-medium select-none text-left flex-1 ${checked ? 'text-black dark:text-white' : 'text-[#232e3e] dark:text-dark-text'}`}>
+                                            {label}
+                                        </span>
+                                    </button>
+                                );
+                            })}
                         </div>
                     </section>
 
-                    <div className="h-px bg-gray-200 dark:bg-dark-border my-2" />
+                    <div className="w-full border-t border-[#DCE2EA] dark:border-dark-border my-[10px]" />
 
-                    <section>
-                        <h2 className="text-[15px] font-bold text-gray-900 dark:text-white mb-1">
+                    <section className="px-5">
+                        <h2 className="text-[15px] leading-[20px] tracking-[0.25px] font-semibold text-black dark:text-white pb-1">
                             {t('messages.settings.allow_group', 'Allow group chat invites from')}
                         </h2>
-                        <p className="text-[13.1px] text-[#232e3e] dark:text-[#667b99] leading-[17px] mb-3">
+                        <p className="text-[13.1px] leading-[17px] tracking-[0.25px] text-[#232e3e] dark:text-[#667b99] pb-3">
                             {t('messages.settings.allow_dm_desc', 'You can continue ongoing conversations regardless of which setting you choose.')}
                         </p>
-                        <div className="space-y-px">
-                            {(['all', 'following', 'none'] as const).map((val) => (
-                                <button
-                                    key={val}
-                                    onClick={() => handleUpdateGroupSetting(val)}
-                                    disabled={isSavingSettings}
-                                    className={`w-full flex flex-row items-center gap-2 p-3 rounded-full transition-all disabled:opacity-60 ${allowGroupInvites === val ? 'bg-[#e5f0ff] dark:bg-primary-900/30' : 'hover:bg-gray-100 dark:hover:bg-white/5'}`}
-                                >
-                                    <div className={`flex items-center justify-center h-[25px] w-[25px] rounded-full border transition-all ${allowGroupInvites === val ? 'bg-[#006aff] border-[#006aff]' : 'bg-[#f9fafb] dark:bg-dark-surface border-[#dce2ea] dark:border-dark-border'}`}>
-                                        {allowGroupInvites === val && <div className="h-3 w-3 bg-white rounded-full" />}
-                                    </div>
-                                    <span className={`text-[15px] font-medium ${allowGroupInvites === val ? 'text-black dark:text-white' : 'text-[#232e3e] dark:text-dark-text'}`}>
-                                        {val === 'all' ? t('messages.settings.everyone', 'Everyone') : 
-                                         val === 'following' ? t('messages.settings.following', 'People I follow') : 
-                                         t('messages.settings.none', 'No one')}
-                                    </span>
-                                </button>
-                            ))}
+                        <div role="radiogroup" aria-label={t('messages.settings.allow_group', 'Allow group chat invites from')} className="w-full">
+                            {(['all', 'following', 'none'] as const).map((val) => {
+                                const label = val === 'all'
+                                    ? t('messages.settings.everyone', 'Everyone')
+                                    : val === 'following'
+                                        ? t('messages.settings.following', 'People I follow')
+                                        : t('messages.settings.none', 'No one');
+                                const checked = allowGroupInvites === val;
+                                return (
+                                    <button
+                                        key={val}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={checked}
+                                        aria-label={label}
+                                        onClick={() => handleUpdateGroupSetting(val)}
+                                        disabled={isSavingSettings}
+                                        className={`w-full flex flex-row items-center gap-2 p-3 rounded-full transition-colors disabled:opacity-60 ${checked ? 'bg-[#e5f0ff] dark:bg-primary-900/30' : 'hover:bg-gray-100 dark:hover:bg-white/5'}`}
+                                    >
+                                        <div className={`relative flex items-center justify-center h-[25px] w-[25px] rounded-full border transition-colors ${checked ? 'bg-[#006aff] border-[#006aff]' : 'bg-[#f9fafb] dark:bg-dark-surface border-[#dce2ea] dark:border-dark-border'}`}>
+                                            {checked && <div className="h-3 w-3 bg-white rounded-full" />}
+                                        </div>
+                                        <span className={`text-[15px] leading-[17px] tracking-[0.25px] font-medium select-none text-left flex-1 ${checked ? 'text-black dark:text-white' : 'text-[#232e3e] dark:text-dark-text'}`}>
+                                            {label}
+                                        </span>
+                                    </button>
+                                );
+                            })}
                         </div>
                     </section>
 
-                    <div className="h-px bg-gray-200 dark:bg-dark-border my-2" />
+                    <div className="w-full border-t border-[#DCE2EA] dark:border-dark-border my-[10px]" />
 
-                    <button className="w-full flex flex-row items-center justify-between p-1 hover:bg-gray-100 dark:hover:bg-white/5 rounded-lg transition-colors">
-                        <div className="flex flex-row items-center gap-2">
-                             <svg fill="none" viewBox="0 0 24 24" width="24" height="24" className="text-black dark:text-white">
-                                <path fill="currentColor" fillRule="evenodd" clipRule="evenodd" d="M7.018 6a1 1 0 0 0-.808.412L5.4 5.824l.809.588L3 10.825V17a1 1 0 1 0 2 0 1 1 0 0 1 1-1h12a1 1 0 0 1 1 1 1 1 0 1 0 2 0v-5.998l-3.22-4.577A1 1 0 0 0 16.962 6H7.018ZM23 11.686V17a3 3 0 0 1-5.83 1H6.83A3.001 3.001 0 0 1 1 17v-5.5a1 1 0 1 1 0-2h.49l3.102-4.265A3 3 0 0 1 7.018 4h9.944a3 3 0 0 1 2.453 1.274l3.104 4.412H23a1 1 0 1 1 0 2ZM5 13a1 1 0 0 1 1-1h2a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1Zm10 0a1 1 0 0 1 1-1h2a1 1 0 1 1 0 2h-2a1 1 0 0 1-1-1Z"></path>
-                             </svg>
-                             <span className="text-[15px] font-bold text-gray-900 dark:text-white">
-                                 {t('messages.settings.export', 'Export my chat data')}
-                             </span>
-                        </div>
-                        <svg fill="none" viewBox="0 0 24 24" width="24" height="24" className="text-black dark:text-white">
-                            <path fill="currentColor" fillRule="evenodd" clipRule="evenodd" d="M8.293 3.293a1 1 0 0 1 1.414 0l8 8a1 1 0 0 1 0 1.414l-8 8a1 1 0 0 1-1.414-1.414L15.586 12 8.293 4.707a1 1 0 0 1 0-1.414Z"></path>
-                        </svg>
-                    </button>
+                    <section className="px-5 flex flex-col gap-4">
+                        <h2 className="text-[15px] leading-[20px] tracking-[0.25px] font-semibold text-black dark:text-white pb-1">
+                            {t('notifications.title', 'Notifications')}
+                        </h2>
+                        <button
+                            type="button"
+                            aria-label="Settings for notifications for new messages"
+                            onClick={() => navigate('/settings/notifications/new_messages', { state: { from: '/messages/settings' } })}
+                            className="w-full flex flex-row items-start justify-between gap-2 text-left hover:opacity-80 transition-opacity"
+                        >
+                            <svg fill="none" viewBox="0 0 24 24" width="24" height="24" className="mr-0.5 text-black dark:text-white shrink-0">
+                                <path
+                                    fill="currentColor"
+                                    fillRule="evenodd"
+                                    clipRule="evenodd"
+                                    d="M19.55 12a7.55 7.55 0 1 0-14.33 3.329c.142.287.193.623.125.957l-.618 3.007 3.131-.585.12-.018c.277-.029.552.022.793.137h0A7.5 7.5 0 0 0 12 19.55 7.55 7.55 0 0 0 19.55 12Zm2 0a9.55 9.55 0 0 1-13.48 8.703l-3.741.7a1.476 1.476 0 0 1-1.717-1.746l.741-3.608A9.55 9.55 0 1 1 21.55 12Z"
+                                />
+                            </svg>
+                            <div className="flex-1 min-w-0">
+                                <div className="text-[15px] leading-[20px] tracking-[0.25px] font-semibold text-black dark:text-white">
+                                    {t('notifications.new_messages', 'New messages')}
+                                </div>
+                                <div className="text-[13.1px] leading-[17px] tracking-[0.25px] text-[#405168] dark:text-dark-text-secondary">
+                                    {formatChatNotificationSummary(authSettings?.notificationPreferences?.chat)}
+                                </div>
+                            </div>
+                            <svg fill="none" viewBox="0 0 24 24" width="24" height="24" className="ml-0.5 text-black dark:text-white shrink-0">
+                                <path
+                                    fill="currentColor"
+                                    fillRule="evenodd"
+                                    clipRule="evenodd"
+                                    d="M8.293 3.293a1 1 0 0 1 1.414 0l8 8a1 1 0 0 1 0 1.414l-8 8a1 1 0 0 1-1.414-1.414L15.586 12 8.293 4.707a1 1 0 0 1 0-1.414Z"
+                                />
+                            </svg>
+                        </button>
+                        <button
+                            type="button"
+                            aria-label="Settings for notifications for new message requests"
+                            onClick={() => navigate('/settings/notifications/new_message_requests', { state: { from: '/messages/settings' } })}
+                            className="w-full flex flex-row items-start justify-between gap-2 text-left hover:opacity-80 transition-opacity"
+                        >
+                            <svg fill="none" viewBox="0 0 24 24" width="24" height="24" className="mr-0.5 text-black dark:text-white shrink-0">
+                                <path
+                                    fill="currentColor"
+                                    fillRule="evenodd"
+                                    clipRule="evenodd"
+                                    d="M6.161 4H17.84c.527 0 .982 0 1.356.03.395.033.789.104 1.167.297a3 3 0 0 1 1.311 1.311c.193.378.264.772.296 1.167.031.375.031.83.031 1.356v7.678c0 .527 0 .981-.03 1.356-.033.395-.104.789-.297 1.167a3 3 0 0 1-1.311 1.311c-.378.193-.772.264-1.167.296-.375.031-.83.031-1.357.031H6.162c-.527 0-.981 0-1.356-.03-.395-.033-.789-.104-1.167-.297a3 3 0 0 1-1.311-1.311c-.193-.378-.264-.772-.296-1.167A18 18 0 0 1 2 15.838V8.162c0-.527 0-.981.03-1.356.033-.395.104-.789.297-1.167a3 3 0 0 1 1.311-1.311c.378-.193.772-.264 1.167-.296C5.18 4 5.635 4 6.161 4ZM5.046 6.018l6.32 5.172a1 1 0 0 0 1.267 0l6.321-5.172A20 20 0 0 0 17.8 6H6.2c-.525 0-.88 0-1.154.018Zm14.953 1.73-6.1 4.99a3 3 0 0 1-3.799 0L4 7.748V15.8c0 .577 0 .949.024 1.232.022.272.06.372.085.422a1 1 0 0 0 .437.437c.05.025.15.063.422.085C5.25 18 5.623 18 6.2 18h11.6c.577 0 .949 0 1.232-.024.272-.022.372-.06.422-.085a1 1 0 0 0 .437-.437c.025-.05.063-.15.085-.422C20 16.75 20 16.377 20 15.8V7.747Z"
+                                />
+                            </svg>
+                            <div className="flex-1 min-w-0">
+                                <div className="text-[15px] leading-[20px] tracking-[0.25px] font-semibold text-black dark:text-white">
+                                    {t('notifications.new_message_requests', 'New message requests')}
+                                </div>
+                                <div className="text-[13.1px] leading-[17px] tracking-[0.25px] text-[#405168] dark:text-dark-text-secondary">
+                                    {formatChatNotificationSummary(authSettings?.notificationPreferences?.chatRequest)}
+                                </div>
+                            </div>
+                            <svg fill="none" viewBox="0 0 24 24" width="24" height="24" className="ml-0.5 text-black dark:text-white shrink-0">
+                                <path
+                                    fill="currentColor"
+                                    fillRule="evenodd"
+                                    clipRule="evenodd"
+                                    d="M8.293 3.293a1 1 0 0 1 1.414 0l8 8a1 1 0 0 1 0 1.414l-8 8a1 1 0 0 1-1.414-1.414L15.586 12 8.293 4.707a1 1 0 0 1 0-1.414Z"
+                                />
+                            </svg>
+                        </button>
+                    </section>
+
+                    <div className="w-full border-t border-[#DCE2EA] dark:border-dark-border my-[10px]" />
+
+                    <div className="px-5">
+                        <button
+                            type="button"
+                            aria-label="Export my chat data"
+                            className="w-full flex flex-row items-center justify-between gap-2 text-left hover:opacity-80 transition-opacity"
+                        >
+                            <svg fill="none" viewBox="0 0 24 24" width="24" height="24" className="mr-0.5 text-black dark:text-white shrink-0">
+                                <path
+                                    fill="currentColor"
+                                    fillRule="evenodd"
+                                    clipRule="evenodd"
+                                    d="M7.018 6a1 1 0 0 0-.808.412L5.4 5.824l.809.588L3 10.825V17a1 1 0 1 0 2 0 1 1 0 0 1 1-1h12a1 1 0 0 1 1 1 1 1 0 1 0 2 0v-5.998l-3.22-4.577A1 1 0 0 0 16.962 6H7.018ZM23 11.686V17a3 3 0 0 1-5.83 1H6.83A3.001 3.001 0 0 1 1 17v-5.5a1 1 0 1 1 0-2h.49l3.102-4.265A3 3 0 0 1 7.018 4h9.944a3 3 0 0 1 2.453 1.274l3.104 4.412H23a1 1 0 1 1 0 2ZM5 13a1 1 0 0 1 1-1h2a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1Zm10 0a1 1 0 0 1 1-1h2a1 1 0 1 1 0 2h-2a1 1 0 0 1-1-1Z"
+                                />
+                            </svg>
+                            <span className="text-[15px] leading-[20px] tracking-[0.25px] flex-1 font-semibold text-black dark:text-white">
+                                {t('messages.settings.export', 'Export my chat data')}
+                            </span>
+                            <svg fill="none" viewBox="0 0 24 24" width="24" height="24" className="ml-0.5 text-black dark:text-white shrink-0">
+                                <path
+                                    fill="currentColor"
+                                    fillRule="evenodd"
+                                    clipRule="evenodd"
+                                    d="M8.293 3.293a1 1 0 0 1 1.414 0l8 8a1 1 0 0 1 0 1.414l-8 8a1 1 0 0 1-1.414-1.414L15.586 12 8.293 4.707a1 1 0 0 1 0-1.414Z"
+                                />
+                            </svg>
+                        </button>
+                    </div>
+
+                    <div className="w-full border-t border-[#DCE2EA] dark:border-dark-border my-[10px]" />
                 </div>
             </div>
         </div>

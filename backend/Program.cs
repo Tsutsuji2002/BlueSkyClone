@@ -471,6 +471,11 @@ BEGIN
     ALTER TABLE [UserSettings] ADD [HideFromDiscover] bit NOT NULL DEFAULT 0;
 END
 
+IF COL_LENGTH('UserSettings', 'NotificationPreferencesJson') IS NULL
+BEGIN
+    ALTER TABLE [UserSettings] ADD [NotificationPreferencesJson] nvarchar(max) NULL;
+END
+
 -- Ensure Feeds have IsOfficial (top-priority: referenced by handshake on startup)
 IF COL_LENGTH('Feeds', 'IsOfficial') IS NULL
 BEGIN
@@ -652,6 +657,11 @@ END
 IF COL_LENGTH('UserSettings', 'HideFromDiscover') IS NULL
 BEGIN
     ALTER TABLE [UserSettings] ADD [HideFromDiscover] bit NOT NULL DEFAULT 0;
+END
+
+IF COL_LENGTH('UserSettings', 'NotificationPreferencesJson') IS NULL
+BEGIN
+    ALTER TABLE [UserSettings] ADD [NotificationPreferencesJson] nvarchar(max) NULL;
 END
 ");
             logger.LogInformation("Verified muted word schema.");

@@ -89,5 +89,10 @@ public partial class UserSetting
     /// </summary>
     public string? EnabledMediaProviders { get; set; }
 
+    /// <summary>
+    /// Cached ATProto notification preferences JSON (including chat, chatRequest, subscribedPost, include filters)
+    /// </summary>
+    public string? NotificationPreferencesJson { get; set; }
+
     public virtual User User { get; set; } = null!;
 }

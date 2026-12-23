@@ -171,7 +171,8 @@ public record UserSettingDto(
     bool? ShowQuotePosts = null,
     bool? ShowSampleSavedFeeds = null,
     [property: JsonPropertyName("enabledMediaProviders")] System.Text.Json.JsonElement? EnabledMediaProviders = null,
-    [property: JsonPropertyName("selectedInterests")] System.Text.Json.JsonElement? SelectedInterests = null
+    [property: JsonPropertyName("selectedInterests")] System.Text.Json.JsonElement? SelectedInterests = null,
+    [property: JsonPropertyName("notificationPreferences")] System.Text.Json.JsonElement? NotificationPreferences = null
 )
 {
     public static UserSettingDto FromModel(BSkyClone.Models.UserSetting? settings)
@@ -287,7 +288,8 @@ public record UserSettingDto(
             settings.ShowQuotePosts,
             settings.ShowSampleSavedFeeds,
             ParseJson(settings.EnabledMediaProviders),
-            ParseJson(settings.SelectedInterests)
+            ParseJson(settings.SelectedInterests),
+            ParseJson(settings.NotificationPreferencesJson)
         );
     }
 

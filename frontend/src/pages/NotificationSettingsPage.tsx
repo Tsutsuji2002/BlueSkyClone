@@ -2,34 +2,28 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAppSelector } from '../hooks/useAppSelector';
+import { useGetSettingsQuery } from '../redux/api/authApi';
 import { RootState } from '../redux/store';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import {
+    formatChatNotificationSummary,
+    formatSocialNotificationSummary,
+} from '../utils/notificationPreferences';
 
 const NotificationSettingsPage: React.FC = () => {
     const navigate = useNavigate();
     const { t } = useTranslation();
+    useGetSettingsQuery({ sync: true }, { refetchOnMountOrArgChange: true });
     const settings = useAppSelector((state: RootState) => state.auth.settings);
+    const prefs = settings?.notificationPreferences;
     useDocumentTitle(t('notifications.settings_title', 'Notification Settings'));
-
-    const formatSummary = (
-        inApp: boolean | undefined,
-        push: boolean | undefined,
-        includeAudience = true
-    ) => {
-        const channels: string[] = [];
-        if (inApp !== false) channels.push('In-app');
-        if (push !== false) channels.push(channels.length > 0 ? 'push' : 'Push');
-        if (channels.length === 0) channels.push('Off');
-        else if (includeAudience) channels.push('everyone');
-        return channels.join(', ');
-    };
 
     const notificationTypes = [
         {
             id: 'likes',
             ariaLabel: 'Settings for like notifications',
             label: t('notifications.likes', 'Likes'),
-            desc: formatSummary(settings?.inAppNotifyLikes, settings?.pushNotifyLikes, true),
+            desc: formatSocialNotificationSummary(prefs?.like, settings?.inAppNotifyLikes, settings?.pushNotifyLikes, true),
             icon: (
                 <svg fill="none" viewBox="0 0 24 24" width="24" height="24">
                     <path
@@ -45,7 +39,7 @@ const NotificationSettingsPage: React.FC = () => {
             id: 'followers',
             ariaLabel: 'Settings for new follower notifications',
             label: t('notifications.followers', 'New followers'),
-            desc: formatSummary(settings?.inAppNotifyFollowers, settings?.pushNotifyFollowers, true),
+            desc: formatSocialNotificationSummary(prefs?.follow, settings?.inAppNotifyFollowers, settings?.pushNotifyFollowers, true),
             icon: (
                 <svg fill="none" viewBox="0 0 24 24" width="24" height="24">
                     <path
@@ -61,7 +55,7 @@ const NotificationSettingsPage: React.FC = () => {
             id: 'reply',
             ariaLabel: 'Settings for reply notifications',
             label: t('notifications.reply', 'Replies'),
-            desc: formatSummary(settings?.inAppNotifyReplies, settings?.pushNotifyReplies, true),
+            desc: formatSocialNotificationSummary(prefs?.reply, settings?.inAppNotifyReplies, settings?.pushNotifyReplies, true),
             icon: (
                 <svg fill="none" viewBox="0 0 24 24" width="24" height="24">
                     <path
@@ -77,7 +71,7 @@ const NotificationSettingsPage: React.FC = () => {
             id: 'mention',
             ariaLabel: 'Settings for mention notifications',
             label: t('notifications.mention', 'Mentions'),
-            desc: formatSummary(settings?.inAppNotifyMentions, settings?.pushNotifyMentions, true),
+            desc: formatSocialNotificationSummary(prefs?.mention, settings?.inAppNotifyMentions, settings?.pushNotifyMentions, true),
             icon: (
                 <svg fill="none" viewBox="0 0 24 24" width="24" height="24">
                     <path
@@ -93,7 +87,7 @@ const NotificationSettingsPage: React.FC = () => {
             id: 'quote',
             ariaLabel: 'Settings for quote notifications',
             label: t('notifications.quote', 'Quotes'),
-            desc: formatSummary(settings?.inAppNotifyQuotes, settings?.pushNotifyQuotes, true),
+            desc: formatSocialNotificationSummary(prefs?.quote, settings?.inAppNotifyQuotes, settings?.pushNotifyQuotes, true),
             icon: (
                 <svg fill="none" viewBox="0 0 24 24" width="24" height="24">
                     <path
@@ -109,7 +103,7 @@ const NotificationSettingsPage: React.FC = () => {
             id: 'repost',
             ariaLabel: 'Settings for repost notifications',
             label: t('notifications.repost', 'Reposts'),
-            desc: formatSummary(settings?.inAppNotifyReposts, settings?.pushNotifyReposts, true),
+            desc: formatSocialNotificationSummary(prefs?.repost, settings?.inAppNotifyReposts, settings?.pushNotifyReposts, true),
             icon: (
                 <svg fill="none" viewBox="0 0 24 24" width="24" height="24">
                     <path
@@ -125,7 +119,7 @@ const NotificationSettingsPage: React.FC = () => {
             id: 'activity',
             ariaLabel: 'Settings for activity from others',
             label: t('notifications.activity', 'Activity from others'),
-            desc: formatSummary(settings?.inAppNotifyActivity, settings?.pushNotifyActivity, false),
+            desc: formatSocialNotificationSummary(prefs?.subscribedPost, settings?.inAppNotifyActivity, settings?.pushNotifyActivity, false),
             showChevron: true,
             icon: (
                 <svg fill="none" viewBox="0 0 24 24" width="24" height="24">
@@ -142,7 +136,7 @@ const NotificationSettingsPage: React.FC = () => {
             id: 'likes_reposts',
             ariaLabel: 'Settings for notifications for likes of your reposts',
             label: t('notifications.likes_reposts', 'Likes of your reposts'),
-            desc: formatSummary(settings?.inAppNotifyLikesOfReposts, settings?.pushNotifyLikesOfReposts, true),
+            desc: formatSocialNotificationSummary(prefs?.likeViaRepost, settings?.inAppNotifyLikesOfReposts, settings?.pushNotifyLikesOfReposts, true),
             icon: (
                 <svg fill="none" viewBox="0 0 24 24" width="24" height="24">
                     <path
@@ -158,7 +152,7 @@ const NotificationSettingsPage: React.FC = () => {
             id: 'reposts_reposts',
             ariaLabel: 'Settings for notifications for reposts of your reposts',
             label: t('notifications.reposts_reposts', 'Reposts of your reposts'),
-            desc: formatSummary(settings?.inAppNotifyRepostsOfReposts, settings?.pushNotifyRepostsOfReposts, true),
+            desc: formatSocialNotificationSummary(prefs?.repostViaRepost, settings?.inAppNotifyRepostsOfReposts, settings?.pushNotifyRepostsOfReposts, true),
             icon: (
                 <svg fill="none" viewBox="0 0 24 24" width="24" height="24">
                     <path
@@ -171,10 +165,42 @@ const NotificationSettingsPage: React.FC = () => {
             ),
         },
         {
+            id: 'new_messages',
+            ariaLabel: 'Settings for notifications for new messages',
+            label: t('notifications.new_messages', 'New messages'),
+            desc: formatChatNotificationSummary(prefs?.chat),
+            icon: (
+                <svg fill="none" viewBox="0 0 24 24" width="24" height="24">
+                    <path
+                        fill="currentColor"
+                        fillRule="evenodd"
+                        clipRule="evenodd"
+                        d="M19.55 12a7.55 7.55 0 1 0-14.33 3.329c.142.287.193.623.125.957l-.618 3.007 3.131-.585.12-.018c.277-.029.552.022.793.137h0A7.5 7.5 0 0 0 12 19.55 7.55 7.55 0 0 0 19.55 12Zm2 0a9.55 9.55 0 0 1-13.48 8.703l-3.741.7a1.476 1.476 0 0 1-1.717-1.746l.741-3.608A9.55 9.55 0 1 1 21.55 12Z"
+                    />
+                </svg>
+            ),
+        },
+        {
+            id: 'new_message_requests',
+            ariaLabel: 'Settings for notifications for new message requests',
+            label: t('notifications.new_message_requests', 'New message requests'),
+            desc: formatChatNotificationSummary(prefs?.chatRequest),
+            icon: (
+                <svg fill="none" viewBox="0 0 24 24" width="24" height="24">
+                    <path
+                        fill="currentColor"
+                        fillRule="evenodd"
+                        clipRule="evenodd"
+                        d="M6.161 4H17.84c.527 0 .982 0 1.356.03.395.033.789.104 1.167.297a3 3 0 0 1 1.311 1.311c.193.378.264.772.296 1.167.031.375.031.83.031 1.356v7.678c0 .527 0 .981-.03 1.356-.033.395-.104.789-.297 1.167a3 3 0 0 1-1.311 1.311c-.378.193-.772.264-1.167.296-.375.031-.83.031-1.357.031H6.162c-.527 0-.981 0-1.356-.03-.395-.033-.789-.104-1.167-.297a3 3 0 0 1-1.311-1.311c-.193-.378-.264-.772-.296-1.167A18 18 0 0 1 2 15.838V8.162c0-.527 0-.981.03-1.356.033-.395.104-.789.297-1.167a3 3 0 0 1 1.311-1.311c.378-.193.772-.264 1.167-.296C5.18 4 5.635 4 6.161 4ZM5.046 6.018l6.32 5.172a1 1 0 0 0 1.267 0l6.321-5.172A20 20 0 0 0 17.8 6H6.2c-.525 0-.88 0-1.154.018Zm14.953 1.73-6.1 4.99a3 3 0 0 1-3.799 0L4 7.748V15.8c0 .577 0 .949.024 1.232.022.272.06.372.085.422a1 1 0 0 0 .437.437c.05.025.15.063.422.085C5.25 18 5.623 18 6.2 18h11.6c.577 0 .949 0 1.232-.024.272-.022.372-.06.422-.085a1 1 0 0 0 .437-.437c.025-.05.063-.15.085-.422C20 16.75 20 16.377 20 15.8V7.747Z"
+                    />
+                </svg>
+            ),
+        },
+        {
             id: 'others',
             ariaLabel: 'Settings for notifications for everything else',
             label: t('notifications.others', 'Everything else'),
-            desc: formatSummary(settings?.inAppNotifyOthers, settings?.pushNotifyOthers, false),
+            desc: formatSocialNotificationSummary(prefs?.starterpackJoined, settings?.inAppNotifyOthers, settings?.pushNotifyOthers, false),
             icon: (
                 <svg fill="none" viewBox="0 0 24 24" width="24" height="24">
                     <path
@@ -220,7 +246,7 @@ const NotificationSettingsPage: React.FC = () => {
                         key={item.id}
                         type="button"
                         aria-label={item.ariaLabel}
-                        onClick={() => navigate(`/settings/notifications/${item.id}`)}
+                        onClick={() => navigate(`/settings/notifications/${item.id}`, { state: { from: '/settings/notifications' } })}
                         className="w-full px-5 py-2 min-h-[48px] flex flex-row items-start gap-2 hover:bg-[#F9FAFB] dark:hover:bg-dark-surface/50 transition-colors text-left"
                     >
                         <div className="w-6 h-6 shrink-0 text-black dark:text-dark-text">

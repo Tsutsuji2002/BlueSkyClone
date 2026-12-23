@@ -115,14 +115,33 @@ export const authApi = apiSlice.injectEndpoints({
                 const handshakePatch = dispatch(
                     authApi.util.updateQueryData('getHandshake', undefined, (draft) => {
                         if (draft?.settings) {
-                            draft.settings = { ...draft.settings, ...patch };
+                            const mergedNotifPrefs = patch.notificationPreferences
+                                ? {
+                                    ...(draft.settings.notificationPreferences || {}),
+                                    ...patch.notificationPreferences,
+                                }
+                                : draft.settings.notificationPreferences;
+                            draft.settings = {
+                                ...draft.settings,
+                                ...patch,
+                                notificationPreferences: mergedNotifPrefs,
+                            };
                         }
                     })
                 );
                 const settingsSyncPatch = dispatch(
                     authApi.util.updateQueryData('getSettings', { sync: true }, (draft) => {
                         if (draft) {
+                            const mergedNotifPrefs = patch.notificationPreferences
+                                ? {
+                                    ...(draft.notificationPreferences || {}),
+                                    ...patch.notificationPreferences,
+                                }
+                                : draft.notificationPreferences;
                             Object.assign(draft, patch);
+                            if (mergedNotifPrefs) {
+                                draft.notificationPreferences = mergedNotifPrefs;
+                            }
                         }
                     })
                 );

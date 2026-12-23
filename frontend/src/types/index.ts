@@ -141,6 +141,13 @@ export interface UserSettings {
     // Interaction Settings
     defaultReplyRestriction?: string;
     defaultAllowQuotes?: boolean;
+    notificationPreferences?: Record<string, NotificationPreferenceEntry>;
+}
+
+export interface NotificationPreferenceEntry {
+    list?: boolean;
+    push?: boolean;
+    include?: 'all' | 'follows' | 'accepted' | string;
 }
 
 export interface LinkPreview {

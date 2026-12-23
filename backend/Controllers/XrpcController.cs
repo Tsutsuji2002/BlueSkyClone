@@ -1559,6 +1559,36 @@ namespace BSkyClone.Controllers
             return Ok();
         }
 
+        [Authorize]
+        [HttpGet("app.bsky.notification.getPreferences")]
+        public async Task<IActionResult> GetNotificationPreferences(CancellationToken ct = default)
+        {
+            var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+            if (string.IsNullOrEmpty(userIdStr) || !Guid.TryParse(userIdStr, out var userId))
+                return Unauthorized();
+
+            var settings = await _userService.SyncSettingsFromAtProtoAsync(userId, null, ct);
+            var dto = UserSettingDto.FromModel(settings);
+            if (dto.NotificationPreferences.HasValue)
+            {
+                return Ok(new { preferences = dto.NotificationPreferences.Value });
+            }
+            return Ok(new { preferences = new { } });
+        }
+
+        [Authorize]
+        [HttpPost("app.bsky.notification.putPreferencesV2")]
+        public async Task<IActionResult> PutNotificationPreferencesV2([FromBody] JsonElement request)
+        {
+            var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+            if (string.IsNullOrEmpty(userIdStr) || !Guid.TryParse(userIdStr, out var userId))
+                return Unauthorized();
+
+            var updated = await _userService.UpdateSettingsAsync(userId, new UserSettingDto(NotificationPreferences: request));
+            var dto = UserSettingDto.FromModel(updated);
+            return Ok(new { preferences = dto.NotificationPreferences });
+        }
+
         [AllowAnonymous]
         [HttpGet("app.bsky.actor.getProfile")]
         public async Task<IActionResult> GetProfile([FromQuery] string actor)

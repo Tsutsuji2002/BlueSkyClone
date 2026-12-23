@@ -130,7 +130,8 @@ function normalizeSettings(raw: any): UserSettings {
         inAppNotifyActivity: raw.inAppNotifyActivity ?? raw.InAppNotifyActivity ?? true,
         inAppNotifyLikesOfReposts: raw.inAppNotifyLikesOfReposts ?? raw.InAppNotifyLikesOfReposts ?? true,
         inAppNotifyRepostsOfReposts: raw.inAppNotifyRepostsOfReposts ?? raw.InAppNotifyRepostsOfReposts ?? true,
-        inAppNotifyOthers: raw.inAppNotifyOthers ?? raw.InAppNotifyOthers ?? true
+        inAppNotifyOthers: raw.inAppNotifyOthers ?? raw.InAppNotifyOthers ?? true,
+        notificationPreferences: raw.notificationPreferences ?? raw.NotificationPreferences ?? undefined
     } as UserSettings;
 }
 
@@ -380,7 +381,17 @@ const authSlice = createSlice({
                 state.lastSettingsMutationStartedAt = (action.meta as any)?.startedTimeStamp || Date.now();
                 const patch = action.meta.arg.originalArgs;
                 if (patch && state.settings) {
-                    state.settings = normalizeSettings({ ...state.settings, ...patch });
+                    const mergedNotifPrefs = patch.notificationPreferences
+                        ? {
+                            ...(state.settings.notificationPreferences || {}),
+                            ...patch.notificationPreferences,
+                        }
+                        : state.settings.notificationPreferences;
+                    state.settings = normalizeSettings({
+                        ...state.settings,
+                        ...patch,
+                        notificationPreferences: mergedNotifPrefs,
+                    });
                     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(state.settings));
                 }
             })

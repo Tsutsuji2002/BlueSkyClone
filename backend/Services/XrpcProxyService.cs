@@ -68,6 +68,23 @@ namespace BSkyClone.Services
             return fullKey;
         }
 
+        private static void ApplyAtProtoProxyHeader(HttpRequestMessage request, string nsid)
+        {
+            if (nsid.StartsWith("app.bsky.", StringComparison.OrdinalIgnoreCase))
+            {
+                request.Headers.TryAddWithoutValidation("atproto-proxy", "did:web:api.bsky.app#bsky_appview");
+            }
+            else if (nsid.StartsWith("chat.bsky.", StringComparison.OrdinalIgnoreCase))
+            {
+                request.Headers.TryAddWithoutValidation("atproto-proxy", "did:web:api.bsky.chat#bsky_chat");
+            }
+            else if (nsid.StartsWith("tools.ozone.", StringComparison.OrdinalIgnoreCase) ||
+                     nsid.Equals("com.atproto.moderation.createReport", StringComparison.OrdinalIgnoreCase))
+            {
+                request.Headers.TryAddWithoutValidation("atproto-proxy", "did:plc:ar7c4by46qjdydhdevvrndac#atproto_labeler");
+            }
+        }
+
         public async Task<ProxyResponse> ProxyRequestAsync(string didOrHandle, string nsid, IQueryCollection queryParams, string? token = null, string method = "GET", object? body = null, Guid? userId = null, System.Threading.CancellationToken ct = default)
         {
             bool cacheable = method.Equals("GET", StringComparison.OrdinalIgnoreCase) && ContentCacheWhitelist.Contains(nsid);
@@ -134,15 +151,7 @@ namespace BSkyClone.Services
                     request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
                 }
 
-                if (nsid.StartsWith("app.bsky.", StringComparison.OrdinalIgnoreCase))
-                {
-                    request.Headers.TryAddWithoutValidation("atproto-proxy", "did:web:api.bsky.app#bsky_appview");
-                }
-                else if (nsid.StartsWith("tools.ozone.", StringComparison.OrdinalIgnoreCase) ||
-                         nsid.Equals("com.atproto.moderation.createReport", StringComparison.OrdinalIgnoreCase))
-                {
-                    request.Headers.TryAddWithoutValidation("atproto-proxy", "did:plc:ar7c4by46qjdydhdevvrndac#atproto_labeler");
-                }
+                ApplyAtProtoProxyHeader(request, nsid);
 
                 if (method.Equals("POST", StringComparison.OrdinalIgnoreCase) && body != null)
                 {
@@ -180,15 +189,7 @@ namespace BSkyClone.Services
                             _logger.LogInformation("[XrpcProxy] Token refreshed for user {UserId}. Retrying request to {Url}.", userId.Value, finalUrl);
                             var retryRequest = new HttpRequestMessage(new HttpMethod(method), finalUrl);
                             retryRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", freshToken);
-                            if (nsid.StartsWith("app.bsky.", StringComparison.OrdinalIgnoreCase))
-                            {
-                                retryRequest.Headers.TryAddWithoutValidation("atproto-proxy", "did:web:api.bsky.app#bsky_appview");
-                            }
-                            else if (nsid.StartsWith("tools.ozone.", StringComparison.OrdinalIgnoreCase) ||
-                                     nsid.Equals("com.atproto.moderation.createReport", StringComparison.OrdinalIgnoreCase))
-                            {
-                                retryRequest.Headers.TryAddWithoutValidation("atproto-proxy", "did:plc:ar7c4by46qjdydhdevvrndac#atproto_labeler");
-                            }
+                            ApplyAtProtoProxyHeader(retryRequest, nsid);
                             if (method.Equals("POST", StringComparison.OrdinalIgnoreCase) && body != null)
                             {
                                 var retryJson = System.Text.Json.JsonSerializer.Serialize(body);

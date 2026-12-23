@@ -688,12 +688,21 @@ public class UserService : IUserService
         // Map DTO to Model using reflection to support partial updates
         var dtoProps = typeof(UserSettingDto).GetProperties();
         var modelType = typeof(UserSetting);
-        
+        bool hasNotificationChange = request.NotificationPreferences.HasValue;
+
         foreach (var prop in dtoProps)
         {
+            if (prop.Name == nameof(UserSettingDto.NotificationPreferences))
+            {
+                continue;
+            }
             var val = prop.GetValue(request);
             if (val != null)
             {
+                if (prop.Name.Contains("Notify", StringComparison.Ordinal))
+                {
+                    hasNotificationChange = true;
+                }
                 var modelProp = modelType.GetProperty(prop.Name);
                 if (modelProp != null && modelProp.CanWrite)
                 {
@@ -708,6 +717,18 @@ public class UserService : IUserService
                     }
                 }
             }
+        }
+
+        JsonObject? mergedNotifPrefs = null;
+        if (hasNotificationChange || string.IsNullOrWhiteSpace(settings.NotificationPreferencesJson))
+        {
+            JsonObject? incomingPatch = null;
+            if (request.NotificationPreferences.HasValue && request.NotificationPreferences.Value.ValueKind == JsonValueKind.Object)
+            {
+                incomingPatch = JsonNode.Parse(request.NotificationPreferences.Value.GetRawText()) as JsonObject;
+            }
+            mergedNotifPrefs = MergeNotificationPreferences(settings, request, incomingPatch);
+            settings.NotificationPreferencesJson = mergedNotifPrefs.ToJsonString();
         }
 
         // Only call Update if it's an existing entity (not newly added)
@@ -727,6 +748,11 @@ public class UserService : IUserService
             request.DefaultAllowQuotes.HasValue)
         {
             await PushSettingsToAtProtoAsync(userId, settings, request);
+        }
+
+        if (hasNotificationChange && mergedNotifPrefs != null)
+        {
+            await PushNotificationPreferencesToAtProtoAsync(userId, settings, request, mergedNotifPrefs);
         }
 
         return settings;
@@ -831,110 +857,113 @@ public class UserService : IUserService
             var user = await _unitOfWork.Users.GetByIdAsync(userId);
             if (user == null || string.IsNullOrEmpty(user.Did) || user.Did.StartsWith("did:local:", StringComparison.OrdinalIgnoreCase))
             {
+                if (string.IsNullOrWhiteSpace(settings.NotificationPreferencesJson))
+                {
+                    settings.NotificationPreferencesJson = ParseOrBuildNotificationPreferences(settings).ToJsonString();
+                    _unitOfWork.UserSettings.Update(settings);
+                    await _unitOfWork.CompleteAsync();
+                }
                 return settings;
             }
 
-            var (success, _, prefsArray) = await FetchPreferencesArrayWithRetryAsync(user.Did, userId, token, ct);
-            if (!success || prefsArray == null)
-            {
-                return settings;
-            }
-
+            var (success, fetchedToken, prefsArray) = await FetchPreferencesArrayWithRetryAsync(user.Did, userId, token, ct);
             bool dirty = false;
-            var modelType = typeof(UserSetting);
-
-            foreach (var prefNode in prefsArray)
+            if (success && prefsArray != null)
             {
-                if (prefNode is not JsonObject prefObj) continue;
-                var type = prefObj["$type"]?.GetValue<string>();
-
-                if (type == "app.bsky.actor.defs#adultContentPref")
+                var modelType = typeof(UserSetting);
+                foreach (var prefNode in prefsArray)
                 {
-                    if (prefObj["enabled"] is JsonValue enabledVal && enabledVal.TryGetValue<bool>(out var enabled))
+                    if (prefNode is not JsonObject prefObj) continue;
+                    var type = prefObj["$type"]?.GetValue<string>();
+
+                    if (type == "app.bsky.actor.defs#adultContentPref")
                     {
-                        if (settings.EnableAdultContent != enabled)
+                        if (prefObj["enabled"] is JsonValue enabledVal && enabledVal.TryGetValue<bool>(out var enabled))
                         {
-                            settings.EnableAdultContent = enabled;
-                            dirty = true;
+                            if (settings.EnableAdultContent != enabled)
+                            {
+                                settings.EnableAdultContent = enabled;
+                                dirty = true;
+                            }
                         }
                     }
-                }
-                else if (type == "app.bsky.actor.defs#contentLabelPref")
-                {
-                    var labelerDid = prefObj["labelerDid"]?.GetValue<string>();
-                    if (!string.IsNullOrEmpty(labelerDid) && !string.Equals(labelerDid, OfficialBskyModerationDid, StringComparison.OrdinalIgnoreCase))
+                    else if (type == "app.bsky.actor.defs#contentLabelPref")
                     {
-                        continue;
-                    }
-
-                    var label = prefObj["label"]?.GetValue<string>();
-                    var visibility = prefObj["visibility"]?.GetValue<string>();
-                    if (string.IsNullOrEmpty(label) || string.IsNullOrEmpty(visibility)) continue;
-
-                    var match = AdultContentLabelMap.FirstOrDefault(m => m.Label == label);
-                    if (!string.IsNullOrEmpty(match.PropertyName))
-                    {
-                        var normalized = NormalizeAtProtoVisibilityToLocal(visibility);
-                        var prop = modelType.GetProperty(match.PropertyName);
-                        if (prop != null && (prop.GetValue(settings) as string) != normalized)
+                        var labelerDid = prefObj["labelerDid"]?.GetValue<string>();
+                        if (!string.IsNullOrEmpty(labelerDid) && !string.Equals(labelerDid, OfficialBskyModerationDid, StringComparison.OrdinalIgnoreCase))
                         {
-                            prop.SetValue(settings, normalized);
-                            dirty = true;
+                            continue;
+                        }
+
+                        var label = prefObj["label"]?.GetValue<string>();
+                        var visibility = prefObj["visibility"]?.GetValue<string>();
+                        if (string.IsNullOrEmpty(label) || string.IsNullOrEmpty(visibility)) continue;
+
+                        var match = AdultContentLabelMap.FirstOrDefault(m => m.Label == label);
+                        if (!string.IsNullOrEmpty(match.PropertyName))
+                        {
+                            var normalized = NormalizeAtProtoVisibilityToLocal(visibility);
+                            var prop = modelType.GetProperty(match.PropertyName);
+                            if (prop != null && (prop.GetValue(settings) as string) != normalized)
+                            {
+                                prop.SetValue(settings, normalized);
+                                dirty = true;
+                            }
                         }
                     }
-                }
-                else if (type == "app.bsky.actor.defs#postInteractionSettingsPref")
-                {
-                    var allowRulesNode = prefObj["threadgateAllowRules"];
-                    string mappedReply;
-                    if (allowRulesNode == null)
+                    else if (type == "app.bsky.actor.defs#postInteractionSettingsPref")
                     {
-                        mappedReply = "anyone";
-                    }
-                    else if (allowRulesNode is JsonArray rulesArr)
-                    {
-                        if (rulesArr.Count == 0)
+                        var allowRulesNode = prefObj["threadgateAllowRules"];
+                        string mappedReply;
+                        if (allowRulesNode == null)
                         {
-                            mappedReply = "nobody";
+                            mappedReply = "anyone";
+                        }
+                        else if (allowRulesNode is JsonArray rulesArr)
+                        {
+                            if (rulesArr.Count == 0)
+                            {
+                                mappedReply = "nobody";
+                            }
+                            else
+                            {
+                                var parts = new List<string>();
+                                foreach (var rule in rulesArr)
+                                {
+                                    if (rule is not JsonObject ruleObj) continue;
+                                    var ruleType = ruleObj["$type"]?.GetValue<string>();
+                                    if (ruleType == "app.bsky.feed.threadgate#mentionRule") parts.Add("mentioned");
+                                    else if (ruleType == "app.bsky.feed.threadgate#followingRule") parts.Add("following");
+                                    else if (ruleType == "app.bsky.feed.threadgate#followerRule") parts.Add("followers");
+                                    else if (ruleType == "app.bsky.feed.threadgate#listRule")
+                                    {
+                                        var listUri = ruleObj["list"]?.GetValue<string>();
+                                        if (!string.IsNullOrEmpty(listUri)) parts.Add($"list:{listUri}");
+                                    }
+                                }
+                                mappedReply = parts.Count > 0 ? string.Join(",", parts) : "anyone";
+                            }
                         }
                         else
                         {
-                            var parts = new List<string>();
-                            foreach (var rule in rulesArr)
-                            {
-                                if (rule is not JsonObject ruleObj) continue;
-                                var ruleType = ruleObj["$type"]?.GetValue<string>();
-                                if (ruleType == "app.bsky.feed.threadgate#mentionRule") parts.Add("mentioned");
-                                else if (ruleType == "app.bsky.feed.threadgate#followingRule") parts.Add("following");
-                                else if (ruleType == "app.bsky.feed.threadgate#followerRule") parts.Add("followers");
-                                else if (ruleType == "app.bsky.feed.threadgate#listRule")
-                                {
-                                    var listUri = ruleObj["list"]?.GetValue<string>();
-                                    if (!string.IsNullOrEmpty(listUri)) parts.Add($"list:{listUri}");
-                                }
-                            }
-                            mappedReply = parts.Count > 0 ? string.Join(",", parts) : "anyone";
+                            mappedReply = "anyone";
                         }
-                    }
-                    else
-                    {
-                        mappedReply = "anyone";
-                    }
 
-                    if (settings.DefaultReplyRestriction != mappedReply)
-                    {
-                        settings.DefaultReplyRestriction = mappedReply;
-                        dirty = true;
-                    }
-
-                    if (prefObj["postgateEmbeddingRules"] is JsonArray embedRulesArr)
-                    {
-                        bool allowQuotes = !embedRulesArr.Any(r =>
-                            r is JsonObject rObj && rObj["$type"]?.GetValue<string>() == "app.bsky.feed.postgate#disableRule");
-                        if (settings.DefaultAllowQuotes != allowQuotes)
+                        if (settings.DefaultReplyRestriction != mappedReply)
                         {
-                            settings.DefaultAllowQuotes = allowQuotes;
+                            settings.DefaultReplyRestriction = mappedReply;
                             dirty = true;
+                        }
+
+                        if (prefObj["postgateEmbeddingRules"] is JsonArray embedRulesArr)
+                        {
+                            bool allowQuotes = !embedRulesArr.Any(r =>
+                                r is JsonObject rObj && rObj["$type"]?.GetValue<string>() == "app.bsky.feed.postgate#disableRule");
+                            if (settings.DefaultAllowQuotes != allowQuotes)
+                            {
+                                settings.DefaultAllowQuotes = allowQuotes;
+                                dirty = true;
+                            }
                         }
                     }
                 }
@@ -945,6 +974,8 @@ public class UserService : IUserService
                 _unitOfWork.UserSettings.Update(settings);
                 await _unitOfWork.CompleteAsync();
             }
+
+            await SyncNotificationPreferencesFromAtProtoAsync(user, settings, fetchedToken ?? token, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1095,6 +1126,306 @@ public class UserService : IUserService
         {
             _logger.LogWarning(ex, "[UserService] Error pushing moderation preferences to ATProto for {UserId}", userId);
             return false;
+        }
+    }
+
+    private static readonly (string AtKey, string NotifyProp, string PushProp, string InAppProp, bool Filterable)[] NotificationCategoryMap =
+    {
+        ("like", nameof(UserSetting.NotifyLikes), nameof(UserSetting.PushNotifyLikes), nameof(UserSetting.InAppNotifyLikes), true),
+        ("follow", nameof(UserSetting.NotifyFollowers), nameof(UserSetting.PushNotifyFollowers), nameof(UserSetting.InAppNotifyFollowers), true),
+        ("reply", nameof(UserSetting.NotifyReplies), nameof(UserSetting.PushNotifyReplies), nameof(UserSetting.InAppNotifyReplies), true),
+        ("mention", nameof(UserSetting.NotifyMentions), nameof(UserSetting.PushNotifyMentions), nameof(UserSetting.InAppNotifyMentions), true),
+        ("quote", nameof(UserSetting.NotifyQuotes), nameof(UserSetting.PushNotifyQuotes), nameof(UserSetting.InAppNotifyQuotes), true),
+        ("repost", nameof(UserSetting.NotifyReposts), nameof(UserSetting.PushNotifyReposts), nameof(UserSetting.InAppNotifyReposts), true),
+        ("likeViaRepost", nameof(UserSetting.NotifyLikesOfReposts), nameof(UserSetting.PushNotifyLikesOfReposts), nameof(UserSetting.InAppNotifyLikesOfReposts), true),
+        ("repostViaRepost", nameof(UserSetting.NotifyRepostsOfReposts), nameof(UserSetting.PushNotifyRepostsOfReposts), nameof(UserSetting.InAppNotifyRepostsOfReposts), true),
+        ("subscribedPost", nameof(UserSetting.NotifyActivity), nameof(UserSetting.PushNotifyActivity), nameof(UserSetting.InAppNotifyActivity), false),
+        ("starterpackJoined", nameof(UserSetting.NotifyOthers), nameof(UserSetting.PushNotifyOthers), nameof(UserSetting.InAppNotifyOthers), false)
+    };
+
+    private static JsonObject ParseOrBuildNotificationPreferences(UserSetting settings)
+    {
+        JsonObject? prefs = null;
+        if (!string.IsNullOrWhiteSpace(settings.NotificationPreferencesJson))
+        {
+            try
+            {
+                prefs = JsonNode.Parse(settings.NotificationPreferencesJson) as JsonObject;
+            }
+            catch { prefs = null; }
+        }
+        prefs ??= new JsonObject();
+
+        var modelType = typeof(UserSetting);
+        foreach (var (atKey, notifyProp, pushProp, inAppProp, filterable) in NotificationCategoryMap)
+        {
+            if (prefs[atKey] is not JsonObject entry)
+            {
+                bool master = (modelType.GetProperty(notifyProp)?.GetValue(settings) as bool?) ?? true;
+                bool push = master && ((modelType.GetProperty(pushProp)?.GetValue(settings) as bool?) ?? true);
+                bool list = master && ((modelType.GetProperty(inAppProp)?.GetValue(settings) as bool?) ?? true);
+                entry = new JsonObject
+                {
+                    ["list"] = list,
+                    ["push"] = push
+                };
+                if (filterable) entry["include"] = "all";
+                prefs[atKey] = entry;
+            }
+        }
+
+        if (prefs["chat"] is not JsonObject)
+        {
+            prefs["chat"] = new JsonObject
+            {
+                ["include"] = "all",
+                ["push"] = true
+            };
+        }
+        if (prefs["chatRequest"] is not JsonObject)
+        {
+            prefs["chatRequest"] = new JsonObject
+            {
+                ["include"] = "all",
+                ["push"] = true
+            };
+        }
+
+        return prefs;
+    }
+
+    private static JsonObject MergeNotificationPreferences(UserSetting settings, UserSettingDto request, JsonObject? incomingPatch)
+    {
+        var prefs = ParseOrBuildNotificationPreferences(settings);
+        var modelType = typeof(UserSetting);
+        var dtoType = typeof(UserSettingDto);
+
+        // Apply any flat DTO boolean changes to the JSON structure
+        foreach (var (atKey, notifyProp, pushProp, inAppProp, filterable) in NotificationCategoryMap)
+        {
+            var entry = (prefs[atKey] as JsonObject) ?? new JsonObject();
+            var reqNotify = dtoType.GetProperty(notifyProp)?.GetValue(request) as bool?;
+            var reqPush = dtoType.GetProperty(pushProp)?.GetValue(request) as bool?;
+            var reqInApp = dtoType.GetProperty(inAppProp)?.GetValue(request) as bool?;
+
+            if (reqPush.HasValue) entry["push"] = reqPush.Value;
+            if (reqInApp.HasValue) entry["list"] = reqInApp.Value;
+            if (reqNotify.HasValue && !reqNotify.Value)
+            {
+                entry["push"] = false;
+                entry["list"] = false;
+            }
+            if (filterable && entry["include"] == null) entry["include"] = "all";
+            prefs[atKey] = entry;
+        }
+
+        // Apply rich incoming JSON patch and keep flat UserSetting columns synchronized
+        if (incomingPatch != null)
+        {
+            foreach (var kv in incomingPatch)
+            {
+                if (kv.Value is not JsonObject patchEntry) continue;
+                var target = (prefs[kv.Key] as JsonObject) ?? new JsonObject();
+                foreach (var prop in patchEntry)
+                {
+                    target[prop.Key] = prop.Value?.DeepClone();
+                }
+                prefs[kv.Key] = target;
+            }
+        }
+
+        foreach (var (atKey, notifyProp, pushProp, inAppProp, _) in NotificationCategoryMap)
+        {
+            if (prefs[atKey] is not JsonObject entry) continue;
+            bool listVal = entry["list"]?.GetValue<bool>() ?? true;
+            bool pushVal = entry["push"]?.GetValue<bool>() ?? true;
+            modelType.GetProperty(inAppProp)?.SetValue(settings, listVal);
+            modelType.GetProperty(pushProp)?.SetValue(settings, pushVal);
+            modelType.GetProperty(notifyProp)?.SetValue(settings, listVal || pushVal);
+        }
+
+        return prefs;
+    }
+
+    private async Task SyncNotificationPreferencesFromAtProtoAsync(User user, UserSetting settings, string? token, CancellationToken ct)
+    {
+        try
+        {
+            token = !string.IsNullOrEmpty(token)
+                ? token
+                : await GetOrRefreshBlueskyTokenAsync(user.Id, false, ct);
+            if (string.IsNullOrEmpty(token)) return;
+
+            var prefsObj = ParseOrBuildNotificationPreferences(settings);
+            var originalJson = settings.NotificationPreferencesJson;
+            bool changed = string.IsNullOrWhiteSpace(originalJson);
+
+            var socialResp = await _xrpcProxy.ProxyRequestAsync(
+                user.Did!, "app.bsky.notification.getPreferences",
+                new Dictionary<string, string?>(), token, userId: user.Id, ct: ct);
+
+            if (socialResp.Success && !string.IsNullOrWhiteSpace(socialResp.Content))
+            {
+                var doc = JsonNode.Parse(socialResp.Content) as JsonObject;
+                if (doc?["preferences"] is JsonObject remotePrefs)
+                {
+                    foreach (var kv in remotePrefs)
+                    {
+                        if (kv.Value is not JsonObject remoteEntry) continue;
+                        if (kv.Key == "chat" && remoteEntry["include"]?.GetValue<string>() == "accepted" &&
+                            prefsObj["chat"]?["include"]?.GetValue<string>() == "follows")
+                        {
+                            // Preserve granular chat "follows" when app.bsky returns coarsened "accepted"
+                            var existingChat = prefsObj["chat"]!.AsObject();
+                            existingChat["push"] = remoteEntry["push"]?.GetValue<bool>() ?? true;
+                            continue;
+                        }
+                        prefsObj[kv.Key] = remoteEntry.DeepClone();
+                    }
+                    changed = true;
+                }
+            }
+
+            // Also fetch chat.bsky.notification.getPreferences (chat + chatRequest) if supported
+            var chatResp = await _xrpcProxy.ProxyRequestAsync(
+                user.Did!, "chat.bsky.notification.getPreferences",
+                new Dictionary<string, string?>(), token, userId: user.Id, ct: ct);
+
+            if (chatResp.Success && !string.IsNullOrWhiteSpace(chatResp.Content))
+            {
+                var chatDoc = JsonNode.Parse(chatResp.Content) as JsonObject;
+                if (chatDoc?["preferences"] is JsonObject chatRemotePrefs)
+                {
+                    if (chatRemotePrefs["chat"] is JsonObject chatPref)
+                    {
+                        prefsObj["chat"] = chatPref.DeepClone();
+                        changed = true;
+                    }
+                    if (chatRemotePrefs["chatRequest"] is JsonObject chatReqPref)
+                    {
+                        prefsObj["chatRequest"] = chatReqPref.DeepClone();
+                        changed = true;
+                    }
+                }
+            }
+
+            if (changed)
+            {
+                var modelType = typeof(UserSetting);
+                foreach (var (atKey, notifyProp, pushProp, inAppProp, _) in NotificationCategoryMap)
+                {
+                    if (prefsObj[atKey] is not JsonObject entry) continue;
+                    bool listVal = entry["list"]?.GetValue<bool>() ?? true;
+                    bool pushVal = entry["push"]?.GetValue<bool>() ?? true;
+                    modelType.GetProperty(inAppProp)?.SetValue(settings, listVal);
+                    modelType.GetProperty(pushProp)?.SetValue(settings, pushVal);
+                    modelType.GetProperty(notifyProp)?.SetValue(settings, listVal || pushVal);
+                }
+
+                var serialized = prefsObj.ToJsonString();
+                if (!string.Equals(serialized, originalJson, StringComparison.Ordinal))
+                {
+                    settings.NotificationPreferencesJson = serialized;
+                    _unitOfWork.UserSettings.Update(settings);
+                    await _unitOfWork.CompleteAsync();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "[UserService] Failed to sync notification preferences from ATProto for {UserId}", user.Id);
+        }
+    }
+
+    private async Task PushNotificationPreferencesToAtProtoAsync(
+        Guid userId, UserSetting settings, UserSettingDto request, JsonObject prefsObj, CancellationToken ct = default)
+    {
+        try
+        {
+            var user = await _unitOfWork.Users.GetByIdAsync(userId);
+            if (user == null || string.IsNullOrEmpty(user.Did) || user.Did.StartsWith("did:local:", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var token = await GetOrRefreshBlueskyTokenAsync(userId, false, ct);
+            if (string.IsNullOrEmpty(token)) return;
+
+            var dtoType = typeof(UserSettingDto);
+            JsonObject? incomingPatch = request.NotificationPreferences.HasValue &&
+                                        request.NotificationPreferences.Value.ValueKind == JsonValueKind.Object
+                ? JsonNode.Parse(request.NotificationPreferences.Value.GetRawText()) as JsonObject
+                : null;
+
+            var v2Body = new JsonObject();
+            foreach (var (atKey, notifyProp, pushProp, inAppProp, filterable) in NotificationCategoryMap)
+            {
+                bool touched = (incomingPatch != null && incomingPatch.ContainsKey(atKey)) ||
+                               dtoType.GetProperty(notifyProp)?.GetValue(request) != null ||
+                               dtoType.GetProperty(pushProp)?.GetValue(request) != null ||
+                               dtoType.GetProperty(inAppProp)?.GetValue(request) != null;
+                if (!touched || prefsObj[atKey] is not JsonObject entry) continue;
+
+                var prefItem = new JsonObject
+                {
+                    ["list"] = entry["list"]?.GetValue<bool>() ?? true,
+                    ["push"] = entry["push"]?.GetValue<bool>() ?? true
+                };
+                if (filterable)
+                {
+                    prefItem["include"] = entry["include"]?.GetValue<string>() ?? "all";
+                }
+                v2Body[atKey] = prefItem;
+
+                if (atKey == "starterpackJoined")
+                {
+                    v2Body["verified"] = new JsonObject { ["list"] = prefItem["list"]!.GetValue<bool>(), ["push"] = prefItem["push"]!.GetValue<bool>() };
+                    v2Body["unverified"] = new JsonObject { ["list"] = prefItem["list"]!.GetValue<bool>(), ["push"] = prefItem["push"]!.GetValue<bool>() };
+                }
+            }
+
+            bool chatTouched = incomingPatch != null && (incomingPatch.ContainsKey("chat") || incomingPatch.ContainsKey("chatRequest"));
+            if (chatTouched && prefsObj["chat"] is JsonObject chatEntry)
+            {
+                var inc = chatEntry["include"]?.GetValue<string>() ?? "all";
+                v2Body["chat"] = new JsonObject
+                {
+                    ["include"] = inc == "all" ? "all" : "accepted",
+                    ["push"] = chatEntry["push"]?.GetValue<bool>() ?? true
+                };
+            }
+
+            if (v2Body.Count > 0)
+            {
+                await _xrpcProxy.ProxyRequestAsync(
+                    user.Did, "app.bsky.notification.putPreferencesV2",
+                    new Dictionary<string, string?>(), token,
+                    method: "POST", body: v2Body, userId: userId, ct: ct);
+            }
+
+            if (chatTouched)
+            {
+                var chatBody = new JsonObject();
+                if (incomingPatch!.ContainsKey("chat") && prefsObj["chat"] is JsonObject cObj)
+                {
+                    chatBody["chat"] = cObj.DeepClone();
+                }
+                if (incomingPatch.ContainsKey("chatRequest") && prefsObj["chatRequest"] is JsonObject crObj)
+                {
+                    chatBody["chatRequest"] = crObj.DeepClone();
+                }
+                if (chatBody.Count > 0)
+                {
+                    await _xrpcProxy.ProxyRequestAsync(
+                        user.Did, "chat.bsky.notification.putPreferences",
+                        new Dictionary<string, string?>(), token,
+                        method: "POST", body: new { preferences = chatBody }, userId: userId, ct: ct);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "[UserService] Error pushing notification preferences to ATProto for {UserId}", userId);
         }
     }
 
