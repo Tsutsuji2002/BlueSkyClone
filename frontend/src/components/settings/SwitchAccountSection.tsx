@@ -1,14 +1,13 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { FiChevronDown, FiChevronUp, FiUsers, FiUserPlus, FiMoreHorizontal, FiUserMinus } from 'react-icons/fi';
+import { FiUserPlus, FiMoreHorizontal, FiUserMinus } from 'react-icons/fi';
 import { useAppSelector } from '../../hooks/useAppSelector';
 import { useAppDispatch } from '../../hooks/useAppDispatch';
 import { useSwitchAccountMutation } from '../../redux/api/authApi';
 import { setAuth, removeSavedAccount, setSessionExpired } from '../../redux/slices/authSlice';
 import { RootState } from '../../redux/store';
 import Avatar from '../common/Avatar';
-import { cn } from '../../utils/classNames';
 import { toast } from 'react-hot-toast';
 
 const SwitchAccountSection: React.FC = () => {
@@ -65,47 +64,60 @@ const SwitchAccountSection: React.FC = () => {
         setMenuOpenFor(null);
     };
 
+    const otherAccounts = savedAccounts.filter(acc => acc.did !== user?.did);
+    const previewAccounts = otherAccounts.slice(0, 2);
+
     return (
-        <div className="border-b border-gray-100 dark:border-dark-border">
-            {/* Header - Row Style to match Pic 3 */}
+        <div className="border-t border-b border-[#DCE2EA] dark:border-dark-border">
             <button
+                type="button"
                 onClick={() => setIsExpanded(!isExpanded)}
-                className="w-full flex items-center justify-between px-4 py-4 hover:bg-gray-50 dark:hover:bg-dark-surface/50 transition-colors"
+                className="w-full flex items-center justify-between px-5 py-2 min-h-[48px] hover:bg-[#F9FAFB] dark:hover:bg-dark-surface/50 transition-colors"
                 disabled={isLoading}
             >
-                <div className="flex items-center gap-4">
-                    <FiUsers size={22} className="text-gray-700 dark:text-dark-text" />
-                    <span className="text-[17px] font-normal text-gray-900 dark:text-dark-text">
-                        {t('settings.switch_account')}
+                <div className="flex items-center gap-3.5">
+                    <svg fill="none" viewBox="0 0 24 24" width="20" height="20" className="text-black dark:text-dark-text shrink-0">
+                        <path
+                            fill="currentColor"
+                            fillRule="evenodd"
+                            clipRule="evenodd"
+                            d="M8 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM4 7a4 4 0 1 1 8 0 4 4 0 0 1-8 0Zm13-1a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm-3.5 1.5a3.5 3.5 0 1 1 7 0 3.5 3.5 0 0 1-7 0Zm5.826 7.376c-.919-.779-2.052-1.03-3.1-.787a1 1 0 0 1-.451-1.949c1.671-.386 3.45.028 4.844 1.211 1.397 1.185 2.348 3.084 2.524 5.579a1 1 0 0 1-.997 1.07H18a1 1 0 1 1 0-2h3.007c-.29-1.47-.935-2.49-1.681-3.124ZM3.126 19h9.747c-.61-3.495-2.867-5-4.873-5s-4.263 1.505-4.873 5ZM8 12c3.47 0 6.64 2.857 6.998 7.93A1 1 0 0 1 14 21H2a1 1 0 0 1-.998-1.07C1.36 14.857 4.53 12 8 12Z"
+                        />
+                    </svg>
+                    <span className="text-[15px] leading-[20px] tracking-[0.25px] font-normal text-black dark:text-dark-text">
+                        {t('settings.switch_account', 'Switch account')}
                     </span>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2">
                     {isLoading && (
                         <div className="w-4 h-4 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
                     )}
-                    {/* Show avatar of first saved account (not current user) or default icon */}
-                    {(() => {
-                        const otherAccounts = savedAccounts.filter(acc => acc.did !== user?.did);
-                        const firstOtherAccount = otherAccounts[0];
-                        
-                        if (firstOtherAccount?.avatar) {
-                            return (
-                                <Avatar
-                                    src={firstOtherAccount.avatar}
-                                    alt={firstOtherAccount.displayName || firstOtherAccount.handle}
-                                    size="xs"
-                                    className="w-6 h-6"
-                                />
-                            );
-                        }
-                        
-                        return (
-                            <div className="w-6 h-6 bg-orange-500 rounded-full flex items-center justify-center">
-                                <span className="text-[10px] text-white font-bold">@</span>
+                    <div className="flex items-center -space-x-2">
+                        {previewAccounts.length > 0 ? (
+                            previewAccounts.map((acc) => (
+                                acc.avatar ? (
+                                    <Avatar
+                                        key={acc.did}
+                                        src={acc.avatar}
+                                        alt={acc.displayName || acc.handle}
+                                        size="xs"
+                                        className="w-6 h-6 ring-2 ring-white dark:ring-dark-bg"
+                                    />
+                                ) : (
+                                    <div
+                                        key={acc.did}
+                                        className="w-6 h-6 rounded-full bg-blue-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white dark:ring-dark-bg"
+                                    >
+                                        {(acc.displayName || acc.handle || '?').charAt(0).toUpperCase()}
+                                    </div>
+                                )
+                            ))
+                        ) : (
+                            <div className="w-6 h-6 bg-[#006AFF] rounded-full flex items-center justify-center ring-2 ring-white dark:ring-dark-bg">
+                                <span className="text-[11px] text-white font-bold">@</span>
                             </div>
-                        );
-                    })()}
-                    {isExpanded ? <FiChevronUp size={20} className="text-gray-900 dark:text-dark-text" /> : <FiChevronDown size={20} className="text-gray-900 dark:text-dark-text" />}
+                        )}
+                    </div>
                 </div>
             </button>
 

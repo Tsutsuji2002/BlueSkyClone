@@ -9,6 +9,12 @@ const API_URL = process.env.REACT_APP_API_URL || (window.location.hostname === '
 const API_BASE_URL = process.env.REACT_APP_API_URL || '/api';
 const SETTINGS_STORAGE_KEY = 'bsky_user_settings';
 
+type AuthSliceState = AuthState & {
+    savedAccounts: StoredAccount[];
+    pendingSettingsUpdates: number;
+    lastSettingsMutationStartedAt: number;
+};
+
 /**
  * Helper to normalize image URLs to full URLs
  */
@@ -130,7 +136,7 @@ function normalizeSettings(raw: any): UserSettings {
 
 // Removed hydrateAtpSession because the backend handles session via HttpOnly cookies
 
-const initialState: AuthState & { savedAccounts: StoredAccount[] } = (() => {
+const initialState: AuthSliceState = (() => {
     let savedAccounts = AccountManager.getAccounts();
     
     const activeId = AccountManager.getActiveAccountId();
@@ -172,6 +178,8 @@ const initialState: AuthState & { savedAccounts: StoredAccount[] } = (() => {
         showSyncOverlay: false, // Controls whether the visible overlay appears
         error: null,
         savedAccounts,
+        pendingSettingsUpdates: 0,
+        lastSettingsMutationStartedAt: 0,
     };
 })();
 
@@ -244,8 +252,14 @@ const authSlice = createSlice({
                 avatar: normalizedAvatar,
                 coverImage: normalizedCover,
             };
-            state.settings = normalizeSettings(action.payload.settings);
-            localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(state.settings));
+            const sameUserWhileMutating =
+                state.pendingSettingsUpdates > 0 &&
+                state.user?.did &&
+                state.user.did === action.payload.user?.did;
+            if (!sameUserWhileMutating) {
+                state.settings = normalizeSettings(action.payload.settings);
+                localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(state.settings));
+            }
             state.isLoading = false;
             state.isSessionSettled = true;
             state.isInitializing = false;
@@ -350,11 +364,20 @@ const authSlice = createSlice({
                 }
             })
             // RTK Query Sync
-            .addMatcher(authApi.endpoints.getSettings.matchFulfilled, (state, { payload }) => {
-                state.settings = normalizeSettings(payload);
+            .addMatcher(authApi.endpoints.getSettings.matchFulfilled, (state, action) => {
+                const startedAt = (action.meta as any)?.startedTimeStamp ?? 0;
+                if (
+                    state.pendingSettingsUpdates > 0 ||
+                    (startedAt > 0 && startedAt < state.lastSettingsMutationStartedAt)
+                ) {
+                    return;
+                }
+                state.settings = normalizeSettings(action.payload);
                 localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(state.settings));
             })
             .addMatcher(authApi.endpoints.updateSettings.matchPending, (state, action) => {
+                state.pendingSettingsUpdates += 1;
+                state.lastSettingsMutationStartedAt = (action.meta as any)?.startedTimeStamp || Date.now();
                 const patch = action.meta.arg.originalArgs;
                 if (patch && state.settings) {
                     state.settings = normalizeSettings({ ...state.settings, ...patch });
@@ -362,8 +385,14 @@ const authSlice = createSlice({
                 }
             })
             .addMatcher(authApi.endpoints.updateSettings.matchFulfilled, (state, { payload }) => {
-                state.settings = normalizeSettings(payload);
-                localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(state.settings));
+                state.pendingSettingsUpdates = Math.max(0, state.pendingSettingsUpdates - 1);
+                if (state.pendingSettingsUpdates === 0) {
+                    state.settings = normalizeSettings(payload);
+                    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(state.settings));
+                }
+            })
+            .addMatcher(authApi.endpoints.updateSettings.matchRejected, (state) => {
+                state.pendingSettingsUpdates = Math.max(0, state.pendingSettingsUpdates - 1);
             })
             .addMatcher(authApi.endpoints.updateProfile.matchFulfilled, (state, { payload }) => {
                 // Normalize URLs and update user

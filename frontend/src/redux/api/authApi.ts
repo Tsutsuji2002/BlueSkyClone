@@ -103,7 +103,7 @@ export const authApi = apiSlice.injectEndpoints({
                 url: '/User/settings',
                 params: { sync: arg && typeof arg.sync === 'boolean' ? arg.sync : true },
             }),
-            providesTags: ['Auth'],
+            providesTags: ['Settings'],
         }),
         updateSettings: builder.mutation<UserSettings, Partial<UserSettings>>({
             query: (settings) => ({
@@ -111,7 +111,38 @@ export const authApi = apiSlice.injectEndpoints({
                 method: 'PATCH',
                 body: settings,
             }),
-            invalidatesTags: ['Auth'],
+            onQueryStarted: async (patch, { dispatch, queryFulfilled }) => {
+                const handshakePatch = dispatch(
+                    authApi.util.updateQueryData('getHandshake', undefined, (draft) => {
+                        if (draft?.settings) {
+                            draft.settings = { ...draft.settings, ...patch };
+                        }
+                    })
+                );
+                const settingsSyncPatch = dispatch(
+                    authApi.util.updateQueryData('getSettings', { sync: true }, (draft) => {
+                        if (draft) {
+                            Object.assign(draft, patch);
+                        }
+                    })
+                );
+                try {
+                    const { data } = await queryFulfilled;
+                    dispatch(
+                        authApi.util.updateQueryData('getHandshake', undefined, (draft) => {
+                            if (draft) {
+                                draft.settings = data;
+                            }
+                        })
+                    );
+                    dispatch(
+                        authApi.util.updateQueryData('getSettings', { sync: true }, () => data)
+                    );
+                } catch {
+                    handshakePatch.undo();
+                    settingsSyncPatch.undo();
+                }
+            },
         }),
         updateProfile: builder.mutation<User, FormData>({
             query: (formData) => ({
