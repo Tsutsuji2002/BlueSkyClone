@@ -2386,7 +2386,7 @@ public class PostService : IPostService
                         remoteViews = vcInt;
                     }
                     int shadowViews = 0;
-                    if (localViews == 0 && !string.IsNullOrEmpty(pUriKey))
+                    if (localViews == 0 && posts.Count <= 3 && !string.IsNullOrEmpty(pUriKey))
                     {
                         shadowViews = await GetShadowViewCountAsync(pUriKey);
                     }
@@ -4899,14 +4899,42 @@ public class PostService : IPostService
 
             if (rawJson != null)
             {
-                // Apply author-only view count hydration/stripping and local interaction counts even on the fast AppView path
+                bool hasRemoteViewCount = rawJson.Contains("\"viewCount\"", StringComparison.Ordinal);
+                (string? Did, bool Enabled) viewerMeta = (null, false);
+                bool mightContainOwnPost = false;
+
+                if (viewerId.HasValue && viewerId.Value != Guid.Empty)
+                {
+                    viewerMeta = await GetViewerViewCountMetaAsync(viewerId.Value);
+                    mightContainOwnPost = !string.IsNullOrEmpty(viewerMeta.Did) &&
+                                          rawJson.Contains(viewerMeta.Did, StringComparison.OrdinalIgnoreCase);
+                }
+
+                // Restore zero-overhead fast path when there is no viewCount to strip and no viewer-authored post to hydrate
+                if (!hasRemoteViewCount && !mightContainOwnPost)
+                {
+                    return System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(rawJson);
+                }
+
                 try
                 {
                     var jObject = Newtonsoft.Json.Linq.JObject.Parse(rawJson);
                     var threadNode = jObject["thread"];
                     if (threadNode != null)
                     {
-                        await InjectLocalInteractionsIntoThreadAsync(threadNode, viewerId, includeLocalReplies: false);
+                        var postNodes = new List<Newtonsoft.Json.Linq.JToken>();
+                        void CollectFastNodes(Newtonsoft.Json.Linq.JToken? n)
+                        {
+                            if (n == null) return;
+                            if (n["post"] != null) postNodes.Add(n["post"]!);
+                            if (n["parent"] != null) CollectFastNodes(n["parent"]);
+                            if (n["replies"] != null)
+                            {
+                                foreach (var r in n["replies"]!) CollectFastNodes(r);
+                            }
+                        }
+                        CollectFastNodes(threadNode);
+                        await ApplyThreadViewCountsAsync(postNodes, viewerMeta.Did, viewerMeta.Enabled, null);
                     }
                     return System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(jObject.ToString());
                 }
@@ -5189,23 +5217,12 @@ public class PostService : IPostService
             }
         }
 
+        bool anyNodeHasViewCount = postNodes.Any(n => n is Newtonsoft.Json.Linq.JObject o && o.ContainsKey("viewCount"));
         string? viewerDid = null;
-        bool viewerViewCountsEnabled = true;
+        bool viewerViewCountsEnabled = false;
         if (viewerId.HasValue && viewerId.Value != Guid.Empty)
         {
-            var viewerRow = await _unitOfWork.Users.Query()
-                .AsNoTracking()
-                .Where(u => u.Id == viewerId.Value)
-                .Select(u => new { u.Did })
-                .FirstOrDefaultAsync();
-            viewerDid = viewerRow?.Did;
-
-            var viewerSettingRow = await _unitOfWork.UserSettings.Query()
-                .AsNoTracking()
-                .Where(s => s.UserId == viewerId.Value)
-                .Select(s => s.EnablePostViewCounts)
-                .FirstOrDefaultAsync();
-            viewerViewCountsEnabled = viewerSettingRow ?? true;
+            (viewerDid, viewerViewCountsEnabled) = await GetViewerViewCountMetaAsync(viewerId.Value);
         }
 
         var localViewColumnByPostId = localPostRows
@@ -5216,37 +5233,9 @@ public class PostService : IPostService
             .GroupBy(p => p.Uri!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First().ViewCount, StringComparer.OrdinalIgnoreCase);
 
-        static int ParseViewIntToken(Newtonsoft.Json.Linq.JToken? t) =>
-            t != null && int.TryParse(t.ToString(), out int v) ? v : 0;
-
-        // Enforce strict author-only privacy on viewCount for every node in the thread (even when no local DB row exists)
-        foreach (var node in postNodes)
+        if (anyNodeHasViewCount || (!string.IsNullOrEmpty(viewerDid) && viewerViewCountsEnabled))
         {
-            if (node is not Newtonsoft.Json.Linq.JObject nodeObj) continue;
-            var authorDid = nodeObj["author"]?["did"]?.ToString();
-            bool isOwn = !string.IsNullOrEmpty(viewerDid) &&
-                         !string.IsNullOrEmpty(authorDid) &&
-                         string.Equals(viewerDid, authorDid, StringComparison.OrdinalIgnoreCase);
-
-            if (!isOwn || !viewerViewCountsEnabled)
-            {
-                nodeObj.Remove("viewCount");
-                continue;
-            }
-
-            var nodeUriLower = nodeObj["uri"]?.ToString()?.ToLowerInvariant();
-            int remoteViews = ParseViewIntToken(nodeObj["viewCount"]);
-            int localViews = 0;
-            if (!string.IsNullOrEmpty(nodeUriLower) && localViewByUri.TryGetValue(nodeUriLower, out var lvByUri))
-            {
-                localViews = lvByUri;
-            }
-            int shadowViews = 0;
-            if (localViews == 0 && !string.IsNullOrEmpty(nodeUriLower))
-            {
-                shadowViews = await GetShadowViewCountAsync(nodeUriLower);
-            }
-            nodeObj["viewCount"] = Math.Max(remoteViews, localViews > 0 ? localViews : shadowViews);
+            await ApplyThreadViewCountsAsync(postNodes, viewerDid, viewerViewCountsEnabled, localViewByUri);
         }
 
         if (!localPostRows.Any()) return;
@@ -9497,6 +9486,79 @@ public class PostService : IPostService
                 _logger.LogDebug(ex, "[SendInteractionsAsync] Non-critical failure sending interaction signals for user {UserId}", userId);
             }
         });
+    }
+
+    private async Task<(string? Did, bool Enabled)> GetViewerViewCountMetaAsync(Guid viewerId)
+    {
+        var row = await _unitOfWork.Users.Query()
+            .AsNoTracking()
+            .Where(u => u.Id == viewerId)
+            .Select(u => new
+            {
+                u.Did,
+                Enabled = u.UserSetting != null ? u.UserSetting.EnablePostViewCounts : null
+            })
+            .FirstOrDefaultAsync();
+        return (row?.Did, row?.Enabled ?? true);
+    }
+
+    private async Task ApplyThreadViewCountsAsync(
+        List<Newtonsoft.Json.Linq.JToken> postNodes,
+        string? viewerDid,
+        bool viewerViewCountsEnabled,
+        Dictionary<string, int>? localViewByUri)
+    {
+        static int ParseViewIntToken(Newtonsoft.Json.Linq.JToken? t) =>
+            t != null && int.TryParse(t.ToString(), out int v) ? v : 0;
+
+        var ownNodes = new List<(Newtonsoft.Json.Linq.JObject Obj, string UriLower, int RemoteViews, int LocalViews)>();
+        var urisNeedingShadowLookup = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var node in postNodes)
+        {
+            if (node is not Newtonsoft.Json.Linq.JObject nodeObj) continue;
+            var authorDid = nodeObj["author"]?["did"]?.ToString();
+            bool isOwn = !string.IsNullOrEmpty(viewerDid) &&
+                         !string.IsNullOrEmpty(authorDid) &&
+                         string.Equals(viewerDid, authorDid, StringComparison.OrdinalIgnoreCase);
+
+            if (!isOwn || !viewerViewCountsEnabled)
+            {
+                nodeObj.Remove("viewCount");
+                continue;
+            }
+
+            var nodeUriLower = nodeObj["uri"]?.ToString()?.ToLowerInvariant() ?? string.Empty;
+            int remoteViews = ParseViewIntToken(nodeObj["viewCount"]);
+            int localViews = 0;
+            if (localViewByUri != null && !string.IsNullOrEmpty(nodeUriLower) && localViewByUri.TryGetValue(nodeUriLower, out var lv))
+            {
+                localViews = lv;
+            }
+            if (localViews == 0 && !string.IsNullOrEmpty(nodeUriLower))
+            {
+                urisNeedingShadowLookup.Add(nodeUriLower);
+            }
+            ownNodes.Add((nodeObj, nodeUriLower, remoteViews, localViews));
+        }
+
+        if (ownNodes.Count == 0) return;
+
+        var shadowCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (urisNeedingShadowLookup.Count > 0)
+        {
+            var tasks = urisNeedingShadowLookup.Select(async u => (Uri: u, Count: await GetShadowViewCountAsync(u)));
+            foreach (var result in await Task.WhenAll(tasks))
+            {
+                shadowCounts[result.Uri] = result.Count;
+            }
+        }
+
+        foreach (var (obj, uriLower, remoteViews, localViews) in ownNodes)
+        {
+            int shadowViews = localViews == 0 && shadowCounts.TryGetValue(uriLower, out var sv) ? sv : 0;
+            obj["viewCount"] = Math.Max(remoteViews, localViews > 0 ? localViews : shadowViews);
+        }
     }
 
     private async Task<int> GetShadowViewCountAsync(string normalizedUri)
