@@ -1631,5 +1631,25 @@
         "submitting": "Submitting...",
         "submit": "Submit",
         "powered_by": "Powered by Bluesky Support"
+    },
+    "live": {
+        "go_live": "Go live",
+        "manage_live": "Manage live status",
+        "update_live": "Update live status",
+        "end_live": "End live status",
+        "live_now": "Live now",
+        "watch_stream": "Watch stream",
+        "open_stream": "Open stream",
+        "stream_url": "Stream URL",
+        "stream_url_placeholder": "https://twitch.tv/yourchannel",
+        "twitch_host_warning": "Note: Bluesky only displays LIVE badges for allowlisted hosts like twitch.tv. Other URLs save to your record but may not appear on bsky.app.",
+        "stream_title": "Title (optional)",
+        "stream_title_placeholder": "e.g. Late night coding stream",
+        "duration": "Duration",
+        "subtitle": "Show a LIVE badge on your avatar and link visitors directly to your stream.",
+        "active_remaining": "Your LIVE badge is active ({{time}}).",
+        "started_toast": "Live status is now active.",
+        "ended_toast": "Live status ended.",
+        "error_toast": "Failed to update live status."
     }
 }

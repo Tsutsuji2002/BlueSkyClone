@@ -17,12 +17,15 @@ import { cn } from '../../utils/classNames';
 import { formatCount } from '../../utils/formatNumber';
 import { API_BASE_URL } from '../../constants';
 import { formatHandleText } from '../../utils/identity';
+import { ActorStatus } from '../../types';
+import { isActorLive, getSafeLiveUrl } from '../../utils/actorStatus';
 
 interface HoverCardUser {
     id: string;
     handle?: string;
     displayName?: string;
     pronouns?: string;
+    status?: ActorStatus;
     avatar?: string;
     avatarUrl?: string;
     bio?: string;
@@ -41,6 +44,7 @@ interface FullProfile {
     handle: string;
     displayName: string;
     pronouns?: string;
+    status?: ActorStatus;
     avatar?: string;
     avatarUrl?: string;
     bio?: string;
@@ -127,6 +131,7 @@ const UserHoverCard: React.FC<UserHoverCardProps> = ({ user, children, disabled 
                 handle: globalProfile!.handle,
                 displayName: globalProfile!.displayName || '',
                 pronouns: globalProfile!.pronouns,
+                status: globalProfile!.status,
                 avatar: globalProfile!.avatarUrl || globalProfile!.avatar,
                 avatarUrl: globalProfile!.avatarUrl || globalProfile!.avatar,
                 bio: globalProfile!.bio,
@@ -162,6 +167,7 @@ const UserHoverCard: React.FC<UserHoverCardProps> = ({ user, children, disabled 
                     handle: profileData.handle || user.handle || '',
                     displayName: profileData.displayName || user.displayName || '',
                     pronouns: profileData.pronouns ?? user.pronouns,
+                    status: profileData.status ?? user.status,
                     avatar: profileData.avatar || profileData.avatarUrl || user.avatar,
                     avatarUrl: profileData.avatarUrl || profileData.avatar || user.avatarUrl,
                     bio: profileData.bio,
@@ -346,6 +352,7 @@ const UserHoverCard: React.FC<UserHoverCardProps> = ({ user, children, disabled 
     const isVerified = profile?.isVerified ?? user.isVerified ?? false;
     const isBlocking = profile?.isBlocking ?? user.isBlocking ?? false;
     const isBlockedBy = profile?.isBlockedBy ?? user.isBlockedBy ?? false;
+    const activeStatus = isOwnProfile ? currentUser?.status : (profile?.status ?? user.status);
 
     return (
         <div
@@ -374,6 +381,7 @@ const UserHoverCard: React.FC<UserHoverCardProps> = ({ user, children, disabled 
                                 src={avatarSrc}
                                 alt={displayName}
                                 size="xl"
+                                isLive={isActorLive(activeStatus)}
                             />
                         </button>
 
@@ -431,6 +439,24 @@ const UserHoverCard: React.FC<UserHoverCardProps> = ({ user, children, disabled 
                                             · {profile?.pronouns || user.pronouns}
                                         </span>
                                     )}
+                                    {isActorLive(activeStatus) && (() => {
+                                        const liveHref = getSafeLiveUrl(activeStatus);
+                                        return liveHref ? (
+                                            <a
+                                                href={liveHref}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                onClick={(e) => e.stopPropagation()}
+                                                className="inline-flex items-center px-1.5 py-[2px] rounded-[4px] bg-[#E11D48] text-white text-[10px] font-bold uppercase tracking-wider hover:bg-[#be123c] transition-colors no-underline"
+                                            >
+                                                LIVE
+                                            </a>
+                                        ) : (
+                                            <span className="inline-flex items-center px-1.5 py-[2px] rounded-[4px] bg-[#E11D48] text-white text-[10px] font-bold uppercase tracking-wider">
+                                                LIVE
+                                            </span>
+                                        );
+                                    })()}
                                     {isFollowedBy && (
                                         <span className="bg-gray-100 dark:bg-dark-surface text-gray-600 dark:text-gray-300 px-1.5 py-0.5 rounded text-[11px] font-bold">
                                             {t('profile.follows_you')}

@@ -64,6 +64,7 @@ public class UserController : ControllerBase
             )
             {
                 Pronouns = user.Pronouns,
+                Status = UserService.DeserializeActorStatus(user.StatusJson),
                 ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
             };
 
@@ -74,6 +75,72 @@ public class UserController : ControllerBase
             return BadRequest(new { message = ex.Message });
         }
     }
+
+    [HttpPost("live-status")]
+    public async Task<IActionResult> SetLiveStatus([FromBody] SetLiveStatusRequest request)
+    {
+        var userIdString = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrEmpty(userIdString) || !Guid.TryParse(userIdString, out var userId))
+        {
+            return Unauthorized();
+        }
+
+        try
+        {
+            var user = await _userService.SetLiveStatusAsync(userId, request);
+            return Ok(MapToUserDto(user));
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpDelete("live-status")]
+    public async Task<IActionResult> ClearLiveStatus()
+    {
+        var userIdString = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrEmpty(userIdString) || !Guid.TryParse(userIdString, out var userId))
+        {
+            return Unauthorized();
+        }
+
+        try
+        {
+            var user = await _userService.ClearLiveStatusAsync(userId);
+            return Ok(MapToUserDto(user));
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    private static UserDto MapToUserDto(User user) => new(
+        user.Id,
+        user.Username,
+        user.Handle,
+        user.Email,
+        user.DisplayName,
+        user.AvatarUrl,
+        user.CoverImageUrl,
+        user.Bio,
+        user.Location,
+        user.Website,
+        user.DateOfBirth,
+        user.FollowersCount,
+        user.FollowingCount,
+        user.PostsCount,
+        user.Role,
+        null,
+        user.IsVerified,
+        user.Did
+    )
+    {
+        Pronouns = user.Pronouns,
+        Status = UserService.DeserializeActorStatus(user.StatusJson),
+        ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
+    };
 
     [HttpPatch("account")]
     public async Task<IActionResult> UpdateAccount([FromBody] UpdateAccountRequest? request)
@@ -114,6 +181,7 @@ public class UserController : ControllerBase
             )
             {
                 Pronouns = user.Pronouns,
+                Status = UserService.DeserializeActorStatus(user.StatusJson),
                 ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
             };
 
@@ -207,6 +275,7 @@ public class UserController : ControllerBase
                 )
                 {
                     Pronouns = user.Pronouns,
+                    Status = UserService.DeserializeActorStatus(user.StatusJson),
                     ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
                 };
                 return Ok(userDto);

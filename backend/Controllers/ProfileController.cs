@@ -248,6 +248,7 @@ public class ProfileController : ControllerBase
             MuteInfo = muteInfo,
             PinnedPost = pinnedPostDto,
             Pronouns = user.Pronouns,
+            Status = UserService.DeserializeActorStatus(user.StatusJson),
             ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
         };
 
@@ -433,6 +434,7 @@ public class ProfileController : ControllerBase
             MuteInfo = muteInfo,
             PinnedPost = pinnedPostDto,
             Pronouns = user.Pronouns,
+            Status = UserService.DeserializeActorStatus(user.StatusJson),
             ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
         };
 
@@ -824,7 +826,8 @@ public class ProfileController : ControllerBase
             user.Did
         )
         {
-            Pronouns = user.Pronouns
+            Pronouns = user.Pronouns,
+            Status = UserService.DeserializeActorStatus(user.StatusJson)
         };
 
         if (status != null && viewerId.HasValue && viewerId != user.Id)

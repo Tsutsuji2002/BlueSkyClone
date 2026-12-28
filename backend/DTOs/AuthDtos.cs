@@ -38,6 +38,25 @@ public record ProfileLinkDto(
     string? Cid = null
 );
 
+public record ActorStatusDto(
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("isActive")] bool IsActive,
+    [property: JsonPropertyName("expiresAt")] string? ExpiresAt = null,
+    [property: JsonPropertyName("uri")] string? Uri = null,
+    [property: JsonPropertyName("title")] string? Title = null,
+    [property: JsonPropertyName("description")] string? Description = null,
+    [property: JsonPropertyName("thumb")] string? Thumb = null,
+    [property: JsonPropertyName("durationMinutes")] int? DurationMinutes = null,
+    [property: JsonPropertyName("createdAt")] string? CreatedAt = null
+);
+
+public record SetLiveStatusRequest(
+    string Url,
+    int DurationMinutes = 60,
+    string? Title = null,
+    string? Description = null
+);
+
 public record UserDto(
     Guid Id,
     string Username,
@@ -93,6 +112,9 @@ public record UserDto(
 
     [JsonPropertyName("pronouns")]
     public string? Pronouns { get; init; }
+
+    [JsonPropertyName("status")]
+    public ActorStatusDto? Status { get; init; }
 
     [JsonPropertyName("profileLinks")]
     public List<ProfileLinkDto>? ProfileLinks { get; init; }

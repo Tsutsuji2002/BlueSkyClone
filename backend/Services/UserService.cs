@@ -201,18 +201,275 @@ public class UserService : IUserService
         await _unitOfWork.CompleteAsync();
 
         // Invalidate cached profile views for this user so updated links/bio appear immediately
+        await InvalidateRemoteProfileCacheAsync(user);
+        
+        return user;
+    }
+
+    private async Task InvalidateRemoteProfileCacheAsync(User user)
+    {
         if (!string.IsNullOrWhiteSpace(user.Handle))
         {
-            await _cacheService.RemoveAsync($"remote_profile_v5:{user.Handle}:{user.Id}");
-            await _cacheService.RemoveAsync($"remote_profile_v5:{user.Handle}:{Guid.Empty}");
+            await _cacheService.RemoveAsync($"remote_profile_v6:{user.Handle}:{user.Id}");
+            await _cacheService.RemoveAsync($"remote_profile_v6:{user.Handle}:{Guid.Empty}");
         }
         if (!string.IsNullOrWhiteSpace(user.Did))
         {
-            await _cacheService.RemoveAsync($"remote_profile_v5:{user.Did}:{user.Id}");
-            await _cacheService.RemoveAsync($"remote_profile_v5:{user.Did}:{Guid.Empty}");
+            await _cacheService.RemoveAsync($"remote_profile_v6:{user.Did}:{user.Id}");
+            await _cacheService.RemoveAsync($"remote_profile_v6:{user.Did}:{Guid.Empty}");
         }
-        
+    }
+
+    public async Task<User> SetLiveStatusAsync(Guid userId, SetLiveStatusRequest request)
+    {
+        var user = await _unitOfWork.Users.GetByIdAsync(userId);
+        if (user == null) throw new Exception("User not found");
+
+        var rawUrl = request.Url?.Trim() ?? string.Empty;
+        if (rawUrl.Length > 2048 ||
+            !Uri.TryCreate(rawUrl, UriKind.Absolute, out var parsedUri) ||
+            (parsedUri.Scheme != Uri.UriSchemeHttp && parsedUri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new Exception("Please enter a valid http:// or https:// stream URL.");
+        }
+
+        var durationMinutes = Math.Clamp(request.DurationMinutes <= 0 ? 60 : request.DurationMinutes, 1, 240);
+        var now = DateTimeOffset.UtcNow;
+        var createdAt = now.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+        var expiresAt = now.AddMinutes(durationMinutes).ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+        var title = string.IsNullOrWhiteSpace(request.Title) ? parsedUri.Host : request.Title.Trim();
+        if (title.Length > 120) title = title.Substring(0, 120);
+        var description = string.IsNullOrWhiteSpace(request.Description) ? string.Empty : request.Description.Trim();
+        if (description.Length > 300) description = description.Substring(0, 300);
+
+        var statusRecord = new JsonObject
+        {
+            ["$type"] = "app.bsky.actor.status",
+            ["status"] = "app.bsky.actor.status#live",
+            ["durationMinutes"] = durationMinutes,
+            ["createdAt"] = createdAt,
+            ["embed"] = new JsonObject
+            {
+                ["$type"] = "app.bsky.embed.external",
+                ["external"] = new JsonObject
+                {
+                    ["uri"] = parsedUri.AbsoluteUri,
+                    ["title"] = title,
+                    ["description"] = description
+                }
+            }
+        };
+
+        var isLocalUser = string.IsNullOrEmpty(user.Did) || user.Did.StartsWith("did:local:", StringComparison.OrdinalIgnoreCase);
+        if (isLocalUser)
+        {
+            var localRecord = JsonSerializer.Deserialize<object>(statusRecord.ToJsonString())
+                ?? throw new Exception("Failed to serialize local status record.");
+            await _repoManager.CreateRecordAsync(user.Did!, "app.bsky.actor.status", localRecord, "self");
+        }
+        else
+        {
+            var token = await GetOrRefreshBlueskyTokenAsync(user.Id);
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                throw new Exception("Your Bluesky session expired. Please sign in again.");
+            }
+
+            var body = new
+            {
+                repo = user.Did,
+                collection = "app.bsky.actor.status",
+                rkey = "self",
+                record = JsonSerializer.Deserialize<object>(statusRecord.ToJsonString())
+            };
+
+            var response = await _xrpcProxy.ProxyRequestAsync(
+                user.Did!,
+                "com.atproto.repo.putRecord",
+                new Dictionary<string, string?>(),
+                token,
+                "POST",
+                body,
+                user.Id);
+
+            if (!response.Success)
+            {
+                throw new Exception($"Bluesky live status update failed: {response.Content}");
+            }
+        }
+
+        var dto = new ActorStatusDto(
+            Status: "app.bsky.actor.status#live",
+            IsActive: true,
+            ExpiresAt: expiresAt,
+            Uri: parsedUri.AbsoluteUri,
+            Title: title,
+            Description: string.IsNullOrEmpty(description) ? null : description,
+            Thumb: null,
+            DurationMinutes: durationMinutes,
+            CreatedAt: createdAt
+        );
+
+        user.StatusJson = SerializeActorStatus(dto);
+        _unitOfWork.Users.Update(user);
+        await _unitOfWork.CompleteAsync();
+        await InvalidateRemoteProfileCacheAsync(user);
+
         return user;
+    }
+
+    public async Task<User> ClearLiveStatusAsync(Guid userId)
+    {
+        var user = await _unitOfWork.Users.GetByIdAsync(userId);
+        if (user == null) throw new Exception("User not found");
+
+        var isLocalUser = string.IsNullOrEmpty(user.Did) || user.Did.StartsWith("did:local:", StringComparison.OrdinalIgnoreCase);
+        if (isLocalUser)
+        {
+            try
+            {
+                await _repoManager.DeleteRecordAsync(user.Did!, "app.bsky.actor.status", "self");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Non-fatal failure clearing local live status for {Did}", user.Did);
+            }
+        }
+        else
+        {
+            var token = await GetOrRefreshBlueskyTokenAsync(user.Id);
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                throw new Exception("Your Bluesky session expired. Please sign in again.");
+            }
+
+            var body = new
+            {
+                repo = user.Did,
+                collection = "app.bsky.actor.status",
+                rkey = "self"
+            };
+
+            var response = await _xrpcProxy.ProxyRequestAsync(
+                user.Did!,
+                "com.atproto.repo.deleteRecord",
+                new Dictionary<string, string?>(),
+                token,
+                "POST",
+                body,
+                user.Id);
+
+            if (!response.Success &&
+                response.StatusCode != 404 &&
+                !(response.Content?.Contains("Could not locate record", StringComparison.OrdinalIgnoreCase) == true) &&
+                !(response.Content?.Contains("RecordNotFound", StringComparison.OrdinalIgnoreCase) == true))
+            {
+                _logger.LogWarning("Failed to delete remote app.bsky.actor.status for {Did}: {Content}", user.Did, response.Content);
+                throw new Exception($"Failed to end live status on Bluesky: {response.Content}");
+            }
+        }
+
+        user.StatusJson = null;
+        _unitOfWork.Users.Update(user);
+        await _unitOfWork.CompleteAsync();
+        await InvalidateRemoteProfileCacheAsync(user);
+
+        return user;
+    }
+
+    public static string? SerializeActorStatus(ActorStatusDto? status)
+    {
+        if (status == null || !status.IsActive) return null;
+        return JsonSerializer.Serialize(status);
+    }
+
+    public static ActorStatusDto? DeserializeActorStatus(string? statusJson)
+    {
+        if (string.IsNullOrWhiteSpace(statusJson)) return null;
+        try
+        {
+            var dto = JsonSerializer.Deserialize<ActorStatusDto>(statusJson);
+            if (dto == null || !dto.IsActive) return null;
+            if (!string.Equals(dto.Status, "app.bsky.actor.status#live", StringComparison.OrdinalIgnoreCase)) return null;
+            if (!string.IsNullOrWhiteSpace(dto.ExpiresAt) &&
+                DateTimeOffset.TryParse(dto.ExpiresAt, out var expiresAt) &&
+                expiresAt <= DateTimeOffset.UtcNow)
+            {
+                return null;
+            }
+            return dto;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static ActorStatusDto? ParseActorStatusFromElement(JsonElement root)
+    {
+        if (!root.TryGetProperty("status", out var statusEl) || statusEl.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var statusVal = statusEl.TryGetProperty("status", out var sv) ? sv.GetString() : null;
+        if (!string.Equals(statusVal, "app.bsky.actor.status#live", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(statusVal, "live", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        statusVal = "app.bsky.actor.status#live";
+
+        var isActive = !statusEl.TryGetProperty("isActive", out var activeEl) ||
+                       (activeEl.ValueKind == JsonValueKind.True);
+        if (!isActive) return null;
+
+        var expiresAt = statusEl.TryGetProperty("expiresAt", out var expEl) ? expEl.GetString() : null;
+        if (!string.IsNullOrWhiteSpace(expiresAt) &&
+            DateTimeOffset.TryParse(expiresAt, out var expDto) &&
+            expDto <= DateTimeOffset.UtcNow)
+        {
+            return null;
+        }
+
+        string? uri = null;
+        string? title = null;
+        string? description = null;
+        string? thumb = null;
+        int? durationMinutes = null;
+        string? createdAt = null;
+
+        if (statusEl.TryGetProperty("embed", out var embedEl) && embedEl.ValueKind == JsonValueKind.Object)
+        {
+            if (embedEl.TryGetProperty("external", out var extEl) && extEl.ValueKind == JsonValueKind.Object)
+            {
+                uri = extEl.TryGetProperty("uri", out var u) ? u.GetString() : null;
+                title = extEl.TryGetProperty("title", out var ti) ? ti.GetString() : null;
+                description = extEl.TryGetProperty("description", out var de) ? de.GetString() : null;
+                thumb = extEl.TryGetProperty("thumb", out var th) ? th.GetString() : null;
+            }
+        }
+
+        if (statusEl.TryGetProperty("record", out var recEl) && recEl.ValueKind == JsonValueKind.Object)
+        {
+            if (recEl.TryGetProperty("durationMinutes", out var dm) && dm.TryGetInt32(out var dmVal))
+            {
+                durationMinutes = dmVal;
+            }
+            createdAt = recEl.TryGetProperty("createdAt", out var ca) ? ca.GetString() : null;
+        }
+
+        return new ActorStatusDto(
+            Status: statusVal!,
+            IsActive: true,
+            ExpiresAt: expiresAt,
+            Uri: uri,
+            Title: title,
+            Description: description,
+            Thumb: thumb,
+            DurationMinutes: durationMinutes,
+            CreatedAt: createdAt
+        );
     }
 
     private sealed record NormalizedProfileLinkInput(string Url, string? Title, string? IconUrl);
@@ -1528,7 +1785,7 @@ public class UserService : IUserService
 
         // [PHASE 4 FIX] Use a viewer-aware cache key to prevent relationship status dropout.
         // We also increment the version (v3) to ensure we don't pick up old, broken global cache entries.
-        var cacheKey = $"remote_profile_v5:{identifier}:{viewerId ?? Guid.Empty}";
+        var cacheKey = $"remote_profile_v6:{identifier}:{viewerId ?? Guid.Empty}";
         var cached = await _cacheService.GetAsync<ResolvedProfileResultDto>(cacheKey);
         if (cached != null) return (cached.User, cached.Status);
 
@@ -1665,6 +1922,7 @@ public class UserService : IUserService
                             user.Handle = profileHandle;
                             user.DisplayName = transientUser.DisplayName;
                             user.Pronouns = transientUser.Pronouns;
+                            user.StatusJson = transientUser.StatusJson;
                             user.AvatarUrl = transientUser.AvatarUrl;
                             user.CoverImageUrl = transientUser.CoverImageUrl;
                             user.Bio = transientUser.Bio;
@@ -2228,6 +2486,8 @@ public class UserService : IUserService
         var displayName = actorEntry.TryGetProperty("displayName", out var displayNameProp) ? displayNameProp.GetString() : user.DisplayName;
         var hasPronouns = actorEntry.TryGetProperty("pronouns", out var pronounsProp);
         var pronouns = hasPronouns ? pronounsProp.GetString() : user.Pronouns;
+        var hasStatus = actorEntry.TryGetProperty("status", out _);
+        var parsedStatus = hasStatus ? ParseActorStatusFromElement(actorEntry) : DeserializeActorStatus(user.StatusJson);
         var avatar = actorEntry.TryGetProperty("avatar", out var avatarProp) ? avatarProp.GetString() : user.AvatarUrl;
         var description = actorEntry.TryGetProperty("description", out var descriptionProp) ? descriptionProp.GetString() : user.Bio;
         var followersCount = TryGetActorCount(actorEntry, "followersCount") ?? user.FollowersCount;
@@ -2266,6 +2526,7 @@ public class UserService : IUserService
             IsMuted = status?.IsMuted,
             BlockingReference = status?.BlockingReference,
             Pronouns = pronouns,
+            Status = parsedStatus,
         };
     }
 
@@ -2275,6 +2536,7 @@ public class UserService : IUserService
         var handle = actorEntry.TryGetProperty("handle", out var handleProp) ? handleProp.GetString() : null;
         var displayName = actorEntry.TryGetProperty("displayName", out var displayNameProp) ? displayNameProp.GetString() : null;
         var pronouns = actorEntry.TryGetProperty("pronouns", out var pronounsProp) ? pronounsProp.GetString() : null;
+        var parsedStatus = ParseActorStatusFromElement(actorEntry);
         var avatar = actorEntry.TryGetProperty("avatar", out var avatarProp) ? avatarProp.GetString() : null;
         var description = actorEntry.TryGetProperty("description", out var descriptionProp) ? descriptionProp.GetString() : null;
         var followersCount = TryGetActorCount(actorEntry, "followersCount");
@@ -2617,6 +2879,10 @@ public class UserService : IUserService
         {
             user.Pronouns = pronounsPropSync.GetString();
         }
+        if (actorData.TryGetProperty("status", out _))
+        {
+            user.StatusJson = SerializeActorStatus(ParseActorStatusFromElement(actorData));
+        }
         user.AvatarUrl = avatar;
         user.Bio = description;
         if (actorData.TryGetProperty("followersCount", out var followersCountProp) && followersCountProp.TryGetInt32(out var followersCount))
@@ -2734,6 +3000,7 @@ public class UserService : IUserService
             Username = profileHandle?.Split('.')[0] ?? did,
             DisplayName = root.TryGetProperty("displayName", out var dn0) ? dn0.GetString() : null,
             Pronouns = root.TryGetProperty("pronouns", out var pr0) ? pr0.GetString() : null,
+            StatusJson = SerializeActorStatus(ParseActorStatusFromElement(root)),
             AvatarUrl = root.TryGetProperty("avatar", out var av0) ? av0.GetString() : null,
             CoverImageUrl = root.TryGetProperty("banner", out var bn0) ? bn0.GetString() : null,
             Bio = root.TryGetProperty("description", out var ds0) ? ds0.GetString() : null,

@@ -1532,6 +1532,9 @@ namespace BSkyClone.Migrations
                     b.Property<string>("SigningPublicKey")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("StatusJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("Username")
                         .IsRequired()
                         .HasMaxLength(256)

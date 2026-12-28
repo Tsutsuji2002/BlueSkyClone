@@ -518,6 +518,11 @@ BEGIN
     ALTER TABLE [Users] ADD [Pronouns] nvarchar(200) NULL;
 END
 
+IF COL_LENGTH('Users', 'StatusJson') IS NULL
+BEGIN
+    ALTER TABLE [Users] ADD [StatusJson] nvarchar(max) NULL;
+END
+
 IF COL_LENGTH('MutedWords', 'CreatedAt') IS NULL
 BEGIN
     ALTER TABLE [MutedWords] ADD [CreatedAt] datetime2 NOT NULL CONSTRAINT [DF_MutedWords_CreatedAt] DEFAULT ((getutcdate()));

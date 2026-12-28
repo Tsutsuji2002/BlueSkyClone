@@ -278,6 +278,7 @@ public class AuthService : IAuthService
 
                 if (profileRoot.TryGetProperty("displayName", out var dn)) user.DisplayName = dn.GetString();
                 if (profileRoot.TryGetProperty("pronouns", out var pr)) user.Pronouns = pr.GetString();
+                user.StatusJson = UserService.SerializeActorStatus(UserService.ParseActorStatusFromElement(profileRoot));
                 if (profileRoot.TryGetProperty("avatar", out var av)) user.AvatarUrl = av.GetString();
                 if (profileRoot.TryGetProperty("description", out var bio)) user.Bio = bio.GetString();
                 if (profileRoot.TryGetProperty("banner", out var banner)) user.CoverImageUrl = banner.GetString();
@@ -323,6 +324,7 @@ public class AuthService : IAuthService
         var userDto = new UserDto(user.Id, user.Username, user.Handle, user.Email, user.DisplayName, user.AvatarUrl, user.CoverImageUrl, user.Bio, user.Location, user.Website, user.DateOfBirth, user.FollowersCount, user.FollowingCount, user.PostsCount, user.Role, null, user.IsVerified, user.Did)
         {
             Pronouns = user.Pronouns,
+            Status = UserService.DeserializeActorStatus(user.StatusJson),
             ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
         };
         await _postHubContext.Clients.All.SendAsync("UserUpdated", userDto);
@@ -504,6 +506,8 @@ public class AuthService : IAuthService
 
             if (profileRoot.TryGetProperty("displayName", out var dn)) user.DisplayName = dn.GetString();
             if (profileRoot.TryGetProperty("pronouns", out var pr)) user.Pronouns = pr.GetString();
+            // AppView omits "status" when a user is no longer live, so always overwrite to clear stale badges.
+            user.StatusJson = UserService.SerializeActorStatus(UserService.ParseActorStatusFromElement(profileRoot));
             if (profileRoot.TryGetProperty("avatar", out var av)) user.AvatarUrl = av.GetString();
             
             await _unitOfWork.CompleteAsync();
@@ -512,6 +516,7 @@ public class AuthService : IAuthService
             var userDtoSync = new UserDto(user.Id, user.Username, user.Handle, user.Email, user.DisplayName, user.AvatarUrl, user.CoverImageUrl, user.Bio, user.Location, user.Website, user.DateOfBirth, user.FollowersCount, user.FollowingCount, user.PostsCount, user.Role, null, user.IsVerified, user.Did)
             {
                 Pronouns = user.Pronouns,
+                Status = UserService.DeserializeActorStatus(user.StatusJson),
                 ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
             };
             await _postHubContext.Clients.All.SendAsync("UserUpdated", userDtoSync, ct);
@@ -696,6 +701,7 @@ public class AuthService : IAuthService
         )
         {
             Pronouns = user.Pronouns,
+            Status = UserService.DeserializeActorStatus(user.StatusJson),
             ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
         };
 

@@ -9,11 +9,24 @@ export interface ProfileLink {
     cid?: string;
 }
 
+export interface ActorStatus {
+    status: string;
+    isActive: boolean;
+    expiresAt?: string;
+    uri?: string;
+    title?: string;
+    description?: string;
+    thumb?: string;
+    durationMinutes?: number;
+    createdAt?: string;
+}
+
 export interface User {
     id: string;
     username: string;
     displayName: string;
     pronouns?: string;
+    status?: ActorStatus;
     handle: string; // e.g., "user.bsky.social"
     email?: string;
     avatar?: string;
@@ -659,6 +672,7 @@ export interface AvatarProps {
     online?: boolean;
     hasBorder?: boolean;
     borderColor?: string;
+    isLive?: boolean;
     className?: string;
 }
 

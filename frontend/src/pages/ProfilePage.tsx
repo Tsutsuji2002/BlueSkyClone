@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import Avatar from '../components/common/Avatar';
 import Button from '../components/common/Button';
 import Dropdown, { DropdownItem } from '../components/common/Dropdown';
-import { FiArrowLeft, FiMoreHorizontal, FiEdit3, FiLink, FiHeart, FiSearch, FiBellOff, FiUserX, FiMail, FiImage, FiList, FiRss, FiAlertTriangle, FiLock, FiStar, FiEyeOff, FiEye } from 'react-icons/fi';
+import { FiArrowLeft, FiMoreHorizontal, FiEdit3, FiLink, FiHeart, FiSearch, FiBellOff, FiUserX, FiMail, FiImage, FiList, FiRss, FiAlertTriangle, FiLock, FiStar, FiEyeOff, FiEye, FiRadio, FiExternalLink } from 'react-icons/fi';
 import { BsPatchCheckFill } from 'react-icons/bs';
 import ListAvatar from '../components/common/ListAvatar';
 import { showToast } from '../redux/slices/toastSlice';
@@ -23,6 +23,8 @@ import { startConversation } from '../redux/slices/messagesSlice';
 import ProfileSkeleton from '../components/profile/ProfileSkeleton';
 import { useScrollRestoration } from '../hooks/useScrollRestoration';
 import ProfileImageViewerModal from '../modals/ProfileImageViewerModal';
+import GoLiveModal from '../modals/GoLiveModal';
+import { isActorLive, getSafeLiveUrl, getLiveDurationRemaining, getLiveDomain } from '../utils/actorStatus';
 import { RootState } from '../redux/store';
 import LoadingIndicator from '../components/common/LoadingIndicator';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -89,6 +91,8 @@ const ProfilePage: React.FC = () => {
         url: string;
         type: 'avatar' | 'cover';
     }>({ isOpen: false, url: '', type: 'avatar' });
+    const [isGoLiveModalOpen, setIsGoLiveModalOpen] = useState(false);
+    const [isLiveCardOpen, setIsLiveCardOpen] = useState(false);
 
     const lastFetchedHandle = React.useRef<string | null>(null);
 
@@ -222,6 +226,7 @@ const ProfilePage: React.FC = () => {
             coverImage: currentUser.coverImage,
             displayName: currentUser.displayName,
             pronouns: currentUser.pronouns,
+            status: currentUser.status,
             bio: currentUser.bio,
             profileLinks: currentUser.profileLinks !== undefined ? currentUser.profileLinks : profileUser.profileLinks,
         };
@@ -368,8 +373,18 @@ const ProfilePage: React.FC = () => {
             onClick: () => {
                 console.log('Search posts for @' + profileUser?.handle);
             },
-            hasDivider: !isOwnProfile
+            hasDivider: true
         },
+        ...(isOwnProfile ? [
+            {
+                id: 'go-live',
+                label: isActorLive(displayProfile?.status)
+                    ? t('live.manage_live', 'Manage live status')
+                    : t('live.go_live', 'Go live'),
+                icon: <FiRadio size={18} className={isActorLive(displayProfile?.status) ? 'text-[#E11D48]' : undefined} />,
+                onClick: () => setIsGoLiveModalOpen(true)
+            }
+        ] : []),
         ...(!isOwnProfile && isAuthenticated ? [
             {
                 id: 'hide-reposts',
@@ -543,21 +558,30 @@ const ProfilePage: React.FC = () => {
                     {/* Avatar Overlap */}
                     <div className="absolute top-[104px] left-[10px] z-20">
                         <div
-                            className="bg-white dark:bg-dark-bg rounded-full p-[2px] w-[94px] h-[94px] border-2 border-white dark:border-dark-bg shadow-sm cursor-pointer hover:opacity-95 transition-opacity"
+                            className={cn(
+                                "bg-white dark:bg-dark-bg rounded-full p-[2px] w-[94px] h-[94px] border-2 border-white dark:border-dark-bg shadow-sm cursor-pointer hover:opacity-95 transition-opacity",
+                                isActorLive(displayProfile?.status) && "border-transparent"
+                            )}
                             onClick={() => {
+                                if (isActorLive(displayProfile?.status)) {
+                                    setIsLiveCardOpen(true);
+                                    return;
+                                }
                                 const avatar = displayProfile?.avatarUrl || displayProfile?.avatar;
                                 if (avatar) {
                                     setImageZoom({ isOpen: true, url: avatar, type: 'avatar' });
                                 }
                             }}
                         >
-                            <div className="overflow-hidden w-[88px] h-[88px] rounded-full bg-gray-50">
+                            <div className="w-[88px] h-[88px] rounded-full bg-gray-50 flex items-center justify-center">
                                 <Avatar
                                     key={displayProfile?.avatarUrl || displayProfile?.avatar || 'default'}
                                     src={displayProfile?.avatarUrl || displayProfile?.avatar}
                                     alt={displayProfile?.displayName || 'User'}
-                                    size="2xl"
-                                    className="w-full h-full object-cover cursor-pointer"
+                                    size={88}
+                                    isLive={isActorLive(displayProfile?.status)}
+                                    hasBorder={!isActorLive(displayProfile?.status)}
+                                    className="cursor-pointer"
                                 />
                             </div>
                         </div>
@@ -681,6 +705,25 @@ const ProfilePage: React.FC = () => {
                             {displayProfile?.bio && (
                                 <div className="mb-3 text-gray-900 dark:text-dark-text text-[15px] leading-normal">
                                     <RichText content={displayProfile.bio} className="whitespace-pre-wrap break-words" />
+                                </div>
+                            )}
+
+                            {/* Live Now Banner Pill */}
+                            {isActorLive(displayProfile?.status) && (
+                                <div className="mb-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsLiveCardOpen(true)}
+                                        className="inline-flex items-center gap-2 max-w-full px-3 py-1.5 rounded-full bg-[#fff1f2] dark:bg-rose-950/50 border border-[#fecdd3] dark:border-rose-800 hover:bg-[#ffe4e6] dark:hover:bg-rose-950/80 transition-colors cursor-pointer"
+                                    >
+                                        <span className="inline-flex items-center px-1.5 py-[2px] rounded-[4px] bg-[#E11D48] text-white text-[10px] font-bold uppercase tracking-wider flex-shrink-0">
+                                            LIVE
+                                        </span>
+                                        <span className="text-[13.1px] font-semibold text-[#9f1239] dark:text-rose-200 truncate">
+                                            {displayProfile?.status?.title || getLiveDomain(displayProfile?.status?.uri) || t('live.live_now', 'Live now')}
+                                        </span>
+                                        <FiExternalLink size={13} className="text-[#be123c] dark:text-rose-300 flex-shrink-0" />
+                                    </button>
                                 </div>
                             )}
 
@@ -897,6 +940,106 @@ const ProfilePage: React.FC = () => {
                 imageUrl={imageZoom.url}
                 type={imageZoom.type}
             />
+
+            <GoLiveModal
+                isOpen={isGoLiveModalOpen}
+                onClose={() => setIsGoLiveModalOpen(false)}
+                currentStatus={displayProfile?.status}
+            />
+
+            {isLiveCardOpen && isActorLive(displayProfile?.status) && (() => {
+                const liveStatus = displayProfile!.status!;
+                const safeLiveUrl = getSafeLiveUrl(liveStatus);
+                const liveDomain = getLiveDomain(liveStatus.uri);
+                const remaining = getLiveDurationRemaining(liveStatus.expiresAt);
+                return (
+                    <div
+                        className="fixed inset-0 z-[70] flex items-center justify-center p-5 bg-black/70 animate-in fade-in duration-150"
+                        onClick={() => setIsLiveCardOpen(false)}
+                    >
+                        <div
+                            role="dialog"
+                            aria-modal="true"
+                            aria-label={t('live.live_now', 'Live now')}
+                            onClick={(e) => e.stopPropagation()}
+                            className="w-full max-w-[420px] rounded-[20px] overflow-hidden border border-[#c0cad8] dark:border-dark-border bg-white dark:bg-dark-bg shadow-2xl"
+                        >
+                            {liveStatus.thumb && (
+                                <div className="relative h-44 w-full bg-gray-900">
+                                    <img
+                                        src={liveStatus.thumb}
+                                        alt={liveStatus.title || 'Live stream'}
+                                        className="w-full h-full object-cover"
+                                        referrerPolicy="no-referrer"
+                                    />
+                                    <span className="absolute top-3 left-3 inline-flex items-center px-2 py-0.5 rounded-[4px] bg-[#E11D48] text-white text-[11px] font-bold uppercase tracking-wider shadow">
+                                        LIVE
+                                    </span>
+                                </div>
+                            )}
+                            <div className="p-5 flex flex-col gap-3">
+                                <div className="flex items-start justify-between gap-3">
+                                    <div className="min-w-0">
+                                        {!liveStatus.thumb && (
+                                            <span className="inline-flex items-center px-2 py-0.5 rounded-[4px] bg-[#E11D48] text-white text-[10px] font-bold uppercase tracking-wider mb-2">
+                                                LIVE
+                                            </span>
+                                        )}
+                                        <h3 className="text-[18px] font-bold text-gray-900 dark:text-white leading-snug break-words">
+                                            {liveStatus.title || t('live.live_now', 'Live now')}
+                                        </h3>
+                                        <p className="text-[13.5px] text-[#405168] dark:text-[#8798B0] mt-0.5">
+                                            {liveDomain ? liveDomain : ''}
+                                            {liveDomain && remaining ? ' · ' : ''}
+                                            {remaining || ''}
+                                        </p>
+                                    </div>
+                                </div>
+
+                                {liveStatus.description && (
+                                    <p className="text-[14px] text-gray-700 dark:text-dark-text-secondary line-clamp-3">
+                                        {liveStatus.description}
+                                    </p>
+                                )}
+
+                                <div className="flex flex-col gap-2 pt-2">
+                                    {safeLiveUrl && (
+                                        <a
+                                            href={safeLiveUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            onClick={() => setIsLiveCardOpen(false)}
+                                            className="w-full inline-flex items-center justify-center gap-2 rounded-full py-2.5 px-5 bg-[#E11D48] hover:bg-[#be123c] text-white font-semibold text-[15px] transition-colors no-underline"
+                                        >
+                                            {t('live.open_stream', 'Open stream')}
+                                            <FiExternalLink size={16} />
+                                        </a>
+                                    )}
+                                    {isOwnProfile && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsLiveCardOpen(false);
+                                                setIsGoLiveModalOpen(true);
+                                            }}
+                                            className="w-full inline-flex items-center justify-center rounded-full py-2.5 px-5 bg-[#eff2f6] dark:bg-dark-surface hover:bg-[#e4e7eb] dark:hover:bg-dark-hover text-[#232e3e] dark:text-dark-text font-medium text-[14.5px] transition-colors cursor-pointer"
+                                        >
+                                            {t('live.manage_live', 'Manage live status')}
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsLiveCardOpen(false)}
+                                        className="w-full inline-flex items-center justify-center rounded-full py-2 px-5 text-[#405168] dark:text-dark-text-secondary hover:bg-gray-100 dark:hover:bg-dark-surface font-medium text-[14px] transition-colors cursor-pointer"
+                                    >
+                                        {t('common.cancel', 'Close')}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
         </>
     );
 };

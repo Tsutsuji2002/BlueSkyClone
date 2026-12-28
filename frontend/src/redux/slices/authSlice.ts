@@ -417,6 +417,7 @@ const authSlice = createSlice({
                         ...payload,
                         // Explicitly overwrite nullable pronouns since backend omits null fields (WhenWritingNull)
                         pronouns: payload.pronouns ?? undefined,
+                        status: payload.status ?? undefined,
                         avatarUrl: normalizedAvatar,
                         avatar: normalizedAvatar,
                         coverImage: normalizedCover,
@@ -431,6 +432,34 @@ const authSlice = createSlice({
                             currentAccount.accessToken,
                             currentAccount.refreshToken
                         );
+                        state.savedAccounts = AccountManager.getAccounts();
+                    }
+                }
+            })
+            .addMatcher(authApi.endpoints.setLiveStatus.matchFulfilled, (state, { payload }) => {
+                if (state.user) {
+                    state.user = {
+                        ...state.user,
+                        status: payload.status ?? undefined,
+                    };
+                    const accounts = AccountManager.getAccounts();
+                    const currentAccount = accounts.find(a => a.did === state.user!.did);
+                    if (currentAccount) {
+                        AccountManager.saveAccount(state.user, currentAccount.accessToken, currentAccount.refreshToken);
+                        state.savedAccounts = AccountManager.getAccounts();
+                    }
+                }
+            })
+            .addMatcher(authApi.endpoints.clearLiveStatus.matchFulfilled, (state) => {
+                if (state.user) {
+                    state.user = {
+                        ...state.user,
+                        status: undefined,
+                    };
+                    const accounts = AccountManager.getAccounts();
+                    const currentAccount = accounts.find(a => a.did === state.user!.did);
+                    if (currentAccount) {
+                        AccountManager.saveAccount(state.user, currentAccount.accessToken, currentAccount.refreshToken);
                         state.savedAccounts = AccountManager.getAccounts();
                     }
                 }

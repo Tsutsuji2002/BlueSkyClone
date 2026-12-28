@@ -11,6 +11,8 @@ public interface IUserService
     Task<User?> GetUserByUsernameAsync(string username);
     Task<User?> GetUserByDidAsync(string did);
     Task<User> UpdateProfileAsync(Guid userId, UpdateProfileRequest request);
+    Task<User> SetLiveStatusAsync(Guid userId, SetLiveStatusRequest request);
+    Task<User> ClearLiveStatusAsync(Guid userId);
     Task<User> UpdateAccountAsync(Guid userId, UpdateAccountRequest request);
     Task<UserSetting> UpdateSettingsAsync(Guid userId, UserSettingDto request);
     Task<UserSetting> GetSettingsAsync(Guid userId);

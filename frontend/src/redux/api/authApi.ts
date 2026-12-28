@@ -179,6 +179,21 @@ export const authApi = apiSlice.injectEndpoints({
             }),
             invalidatesTags: ['Auth'],
         }),
+        setLiveStatus: builder.mutation<User, { url: string; durationMinutes: number; title?: string; description?: string }>({
+            query: (body) => ({
+                url: '/User/live-status',
+                method: 'POST',
+                body,
+            }),
+            invalidatesTags: ['Auth'],
+        }),
+        clearLiveStatus: builder.mutation<User, void>({
+            query: () => ({
+                url: '/User/live-status',
+                method: 'DELETE',
+            }),
+            invalidatesTags: ['Auth'],
+        }),
     }),
 });
 
@@ -195,4 +210,6 @@ export const {
     useLazyGetSettingsQuery,
     useUpdateProfileMutation,
     useUpdateAccountMutation,
+    useSetLiveStatusMutation,
+    useClearLiveStatusMutation,
 } = authApi;

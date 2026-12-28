@@ -10,6 +10,7 @@ const Avatar: React.FC<AvatarProps> = ({
     online = false,
     hasBorder = true,
     borderColor,
+    isLive = false,
     className,
 }) => {
     const [hasError, setHasError] = useState(false);
@@ -62,8 +63,15 @@ const Avatar: React.FC<AvatarProps> = ({
     }, [src]);
 
 
+    const showLivePill = isLive && size !== 'xs' && size !== 'sm' && (typeof size !== 'number' || size >= 36);
+
     return (
-        <div className={cn('relative inline-block rounded-full')}>
+        <div
+            className={cn(
+                'relative inline-block rounded-full',
+                isLive && 'ring-2 ring-[#E11D48] ring-offset-2 ring-offset-white dark:ring-offset-dark-bg'
+            )}
+        >
             {src && !hasError ? (
                 <img
                     src={computedSrc}
@@ -72,7 +80,7 @@ const Avatar: React.FC<AvatarProps> = ({
                     className={cn(
                         sizeClassName,
                         'rounded-full object-cover',
-                        hasBorder && (borderColor || 'border-2 border-white dark:border-dark-bg'),
+                        hasBorder && !isLive && (borderColor || 'border-2 border-white dark:border-dark-bg'),
                         className
                     )}
                     style={computedSizeStyle}
@@ -84,7 +92,7 @@ const Avatar: React.FC<AvatarProps> = ({
                     className={cn(
                         sizeClassName,
                         'rounded-full bg-gray-100 dark:bg-dark-surface-hover flex items-center justify-center text-gray-400 dark:text-dark-text-secondary',
-                        hasBorder && (borderColor || 'border-2 border-white dark:border-dark-bg'),
+                        hasBorder && !isLive && (borderColor || 'border-2 border-white dark:border-dark-bg'),
                         className
                     )}
                     style={computedSizeStyle}
@@ -100,7 +108,21 @@ const Avatar: React.FC<AvatarProps> = ({
                     </svg>
                 </div>
             )}
-            {online && (
+            {showLivePill && (
+                <span
+                    className={cn(
+                        'absolute left-1/2 -translate-x-1/2 -bottom-1.5 z-10',
+                        'rounded-[4px] bg-[#E11D48] text-white font-bold uppercase tracking-wider leading-none',
+                        'border-2 border-white dark:border-dark-bg shadow-sm select-none whitespace-nowrap',
+                        size === '2xl' || (typeof size === 'number' && size >= 80)
+                            ? 'text-[10px] px-2 py-[3px]'
+                            : 'text-[9px] px-1.5 py-[2px]'
+                    )}
+                >
+                    LIVE
+                </span>
+            )}
+            {online && !isLive && (
                 <span
                     className={cn(
                         typeof size === 'number' ? 'w-2.5 h-2.5' : onlineIndicatorSize[size as keyof typeof onlineIndicatorSize],
