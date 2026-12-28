@@ -10,6 +10,7 @@ import { cn } from '../utils/classNames';
 import {
     canvasToPngBlob,
     renderPostToCanvas,
+    ShareImageLayout,
     ShareImageTheme,
 } from '../utils/sharePostImage';
 
@@ -20,6 +21,7 @@ const SharePostImageModal: React.FC = () => {
     const themeMode = useAppSelector((state: RootState) => state.theme.colorMode);
 
     const [theme, setTheme] = useState<ShareImageTheme>('day');
+    const [layout, setLayout] = useState<ShareImageLayout>('card');
     const [isRendering, setIsRendering] = useState(false);
     const [isBusy, setIsBusy] = useState(false);
     const [canNativeShare, setCanNativeShare] = useState(false);
@@ -36,6 +38,7 @@ const SharePostImageModal: React.FC = () => {
                     typeof window !== 'undefined' &&
                     window.matchMedia?.('(prefers-color-scheme: dark)').matches);
             setTheme(prefersDark ? 'night' : 'day');
+            setLayout('card');
         }
     }, [isOpen, themeMode]);
 
@@ -59,7 +62,7 @@ const SharePostImageModal: React.FC = () => {
         const version = ++renderVersionRef.current;
         setIsRendering(true);
 
-        renderPostToCanvas(post, theme)
+        renderPostToCanvas(post, theme, layout)
             .then((rendered) => {
                 if (renderVersionRef.current !== version) return;
                 const target = previewCanvasRef.current;
@@ -82,7 +85,7 @@ const SharePostImageModal: React.FC = () => {
                     setIsRendering(false);
                 }
             });
-    }, [isOpen, post, theme, dispatch, t]);
+    }, [isOpen, post, theme, layout, dispatch, t]);
 
     if (!isOpen || !post) return null;
 
@@ -185,15 +188,44 @@ const SharePostImageModal: React.FC = () => {
                     </button>
                 </div>
 
-                {/* Theme selector */}
-                <div className="px-5 pt-4 flex items-center justify-center">
+                {/* Layout & theme selectors */}
+                <div className="px-5 pt-4 flex flex-wrap items-center justify-center gap-2.5">
+                    <div className="inline-flex items-center p-1 rounded-full bg-[#EFF2F6] dark:bg-dark-bg border border-[#DCE2EA] dark:border-dark-border">
+                        <button
+                            type="button"
+                            onClick={() => setLayout('card')}
+                            aria-pressed={layout === 'card'}
+                            className={cn(
+                                'px-3.5 py-1.5 rounded-full text-[13.5px] font-semibold transition-all',
+                                layout === 'card'
+                                    ? 'bg-white dark:bg-[#1E293B] text-[#0F172A] dark:text-white shadow-sm'
+                                    : 'text-[#405168] dark:text-dark-text-secondary hover:text-gray-900 dark:hover:text-white'
+                            )}
+                        >
+                            {t('share_image.card', 'Card')}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setLayout('story')}
+                            aria-pressed={layout === 'story'}
+                            className={cn(
+                                'px-3.5 py-1.5 rounded-full text-[13.5px] font-semibold transition-all',
+                                layout === 'story'
+                                    ? 'bg-white dark:bg-[#1E293B] text-[#0F172A] dark:text-white shadow-sm'
+                                    : 'text-[#405168] dark:text-dark-text-secondary hover:text-gray-900 dark:hover:text-white'
+                            )}
+                        >
+                            {t('share_image.story', 'Story')}
+                        </button>
+                    </div>
+
                     <div className="inline-flex items-center p-1 rounded-full bg-[#EFF2F6] dark:bg-dark-bg border border-[#DCE2EA] dark:border-dark-border">
                         <button
                             type="button"
                             onClick={() => setTheme('day')}
                             aria-pressed={theme === 'day'}
                             className={cn(
-                                'flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[13.5px] font-semibold transition-all',
+                                'flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13.5px] font-semibold transition-all',
                                 theme === 'day'
                                     ? 'bg-white text-[#006AFF] shadow-sm'
                                     : 'text-[#405168] dark:text-dark-text-secondary hover:text-gray-900 dark:hover:text-white'
@@ -207,7 +239,7 @@ const SharePostImageModal: React.FC = () => {
                             onClick={() => setTheme('night')}
                             aria-pressed={theme === 'night'}
                             className={cn(
-                                'flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[13.5px] font-semibold transition-all',
+                                'flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13.5px] font-semibold transition-all',
                                 theme === 'night'
                                     ? 'bg-[#1E293B] text-[#38BDF8] shadow-sm'
                                     : 'text-[#405168] dark:text-dark-text-secondary hover:text-gray-900 dark:hover:text-white'
@@ -221,7 +253,12 @@ const SharePostImageModal: React.FC = () => {
 
                 {/* Preview area */}
                 <div className="flex-1 overflow-y-auto px-5 py-4 flex items-center justify-center">
-                    <div className="relative w-full max-w-[460px] rounded-xl overflow-hidden shadow-md bg-[#EFF2F6] dark:bg-dark-bg min-h-[240px] flex items-center justify-center">
+                    <div
+                        className={cn(
+                            'relative w-full rounded-[18px] overflow-hidden shadow-md bg-[#EFF2F6] dark:bg-dark-bg min-h-[200px] flex items-center justify-center transition-all',
+                            layout === 'story' ? 'max-w-[290px]' : 'max-w-[460px]'
+                        )}
+                    >
                         <canvas
                             ref={previewCanvasRef}
                             className={cn(

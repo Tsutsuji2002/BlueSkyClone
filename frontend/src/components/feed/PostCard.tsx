@@ -64,6 +64,7 @@ import {
 import { BsPatchCheckFill } from 'react-icons/bs';
 import { useTranslation } from 'react-i18next';
 import { formatHandleText } from '../../utils/identity';
+import { canSharePostAsImage } from '../../utils/sharePostImage';
 
 interface PostCardProps {
     post: Post;
@@ -356,12 +357,12 @@ const PostCard: React.FC<PostCardProps> = React.memo(({ post: postData, isOwnPos
             icon: <FiSend />,
             onClick: () => openShareModal(post),
         }] : []),
-        {
+        ...(canSharePostAsImage(post) ? [{
             id: 'share-image',
-            label: t('post.share_as_image', 'Share as image'),
+            label: t('post.share_as_image', 'As image'),
             icon: <FiImage />,
             onClick: () => dispatch(openSharePostImage(post)),
-        },
+        }] : []),
         {
             id: 'embed',
             label: t('post.embed_post'),

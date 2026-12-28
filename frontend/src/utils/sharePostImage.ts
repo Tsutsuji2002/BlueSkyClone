@@ -2,15 +2,36 @@ import { Post } from '../types';
 import { API_BASE_URL } from '../constants';
 
 export type ShareImageTheme = 'day' | 'night';
+export type ShareImageLayout = 'card' | 'story';
+
+function hasNoUnauthenticatedLabel(labels: unknown): boolean {
+    if (!Array.isArray(labels)) return false;
+    return labels.some((label) => {
+        if (typeof label === 'string') return label.toLowerCase() === '!no-unauthenticated';
+        if (label && typeof label === 'object' && 'val' in label) {
+            return String((label as { val?: unknown }).val || '').toLowerCase() === '!no-unauthenticated';
+        }
+        return false;
+    });
+}
+
+/**
+ * Matches real Bluesky v1.139.1: disallow "As image" when the post or author opts out
+ * of logged-out visibility via the `!no-unauthenticated` label.
+ */
+export function canSharePostAsImage(post?: Post | null): boolean {
+    if (!post) return false;
+    const postLabels = (post as Post & { labels?: unknown }).labels;
+    const authorLabels = post.author?.labels;
+    return !hasNoUnauthenticatedLabel(postLabels) && !hasNoUnauthenticatedLabel(authorLabels);
+}
 
 const CANVAS_WIDTH = 640;
+const STORY_MIN_HEIGHT = 1138; // 9:16 vertical canvas matching Instagram Story export
 const EXPORT_SCALE = 2; // 1280px wide crisp PNG
-const OUTER_PAD_X = 48;
-const OUTER_PAD_TOP = 64;
-const OUTER_PAD_BOTTOM = 68;
+const STORY_PAD_X = 44;
+const CARD_ONLY_PAD = 0;
 const CARD_PAD = 28;
-const CARD_WIDTH = CANVAS_WIDTH - OUTER_PAD_X * 2;
-const INNER_WIDTH = CARD_WIDTH - CARD_PAD * 2;
 const FONT_FAMILY =
     'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
 
@@ -55,7 +76,7 @@ const PALETTES: Record<ShareImageTheme, ThemePalette> = {
         quoteBg: '#F8FAFC',
         quoteBorder: '#E2E8F0',
         brandColor: 'rgba(255, 255, 255, 0.96)',
-        footerText: 'rgba(15, 23, 42, 0.65)',
+        footerText: 'rgba(255, 255, 255, 0.85)',
         avatarFallbackBg: '#006AFF',
     },
     night: {
@@ -69,7 +90,7 @@ const PALETTES: Record<ShareImageTheme, ThemePalette> = {
         quoteBg: '#0F172A',
         quoteBorder: 'rgba(148, 163, 184, 0.22)',
         brandColor: 'rgba(248, 250, 252, 0.95)',
-        footerText: 'rgba(226, 232, 240, 0.72)',
+        footerText: 'rgba(226, 232, 240, 0.78)',
         avatarFallbackBg: '#1D4ED8',
     },
 };
@@ -415,8 +436,17 @@ function computeMediaHeight(assets: MediaAsset[], maxW: number): number {
     return assets.length === 2 ? 210 : 280;
 }
 
-export async function renderPostToCanvas(post: Post, theme: ShareImageTheme): Promise<HTMLCanvasElement> {
+export async function renderPostToCanvas(
+    post: Post,
+    theme: ShareImageTheme,
+    layout: ShareImageLayout = 'card'
+): Promise<HTMLCanvasElement> {
     const palette = PALETTES[theme];
+    const isStory = layout === 'story';
+    const outerPadX = isStory ? STORY_PAD_X : CARD_ONLY_PAD;
+    const cardWidth = CANVAS_WIDTH - outerPadX * 2;
+    const innerWidth = cardWidth - CARD_PAD * 2;
+    const cardRadius = isStory ? 22 : 18;
 
     // Collect image URLs (up to 4) + video thumbnail fallback
     const mediaSpecs: Array<{ url: string; isVideoThumb: boolean }> = [];
@@ -462,18 +492,18 @@ export async function renderPostToCanvas(post: Post, theme: ShareImageTheme): Pr
     const BODY_FONT = `400 19px ${FONT_FAMILY}`;
     const BODY_LINE_H = 27;
     mCtx.font = BODY_FONT;
-    const bodyLines = wrapStyledText(mCtx, post.content || '', INNER_WIDTH, 14);
+    const bodyLines = wrapStyledText(mCtx, post.content || '', innerWidth, 14);
 
     const QUOTE_FONT = `400 14px ${FONT_FAMILY}`;
     const QUOTE_LINE_H = 20;
     mCtx.font = QUOTE_FONT;
     const quoteLines = post.quotePost
-        ? wrapStyledText(mCtx, post.quotePost.content || '', INNER_WIDTH - 28, 4)
+        ? wrapStyledText(mCtx, post.quotePost.content || '', innerWidth - 28, 4)
         : [];
 
     const headerHeight = 52;
     const bodyBlockH = bodyLines.length > 0 ? 16 + bodyLines.length * BODY_LINE_H : 0;
-    const mediaH = computeMediaHeight(mediaAssets, INNER_WIDTH);
+    const mediaH = computeMediaHeight(mediaAssets, innerWidth);
     const mediaBlockH = mediaH > 0 ? 16 + mediaH : 0;
     const quoteBlockH = post.quotePost
         ? 16 + 24 + 22 + (quoteLines.length > 0 ? 6 + quoteLines.length * QUOTE_LINE_H : 0)
@@ -484,7 +514,11 @@ export async function renderPostToCanvas(post: Post, theme: ShareImageTheme): Pr
     const metaBlockH = 16 + 1 + 14 + 18 + (hasStats ? 12 + 18 : 0);
 
     const cardHeight = CARD_PAD + headerHeight + bodyBlockH + mediaBlockH + quoteBlockH + metaBlockH + CARD_PAD;
-    const canvasHeight = OUTER_PAD_TOP + cardHeight + OUTER_PAD_BOTTOM;
+    const minStoryTop = 96;
+    const minStoryBottom = 96;
+    const canvasHeight = isStory
+        ? Math.max(STORY_MIN_HEIGHT, cardHeight + minStoryTop + minStoryBottom)
+        : cardHeight;
 
     const canvas = document.createElement('canvas');
     canvas.width = CANVAS_WIDTH * EXPORT_SCALE;
@@ -493,29 +527,40 @@ export async function renderPostToCanvas(post: Post, theme: ShareImageTheme): Pr
     const ctx = canvas.getContext('2d')!;
     ctx.scale(EXPORT_SCALE, EXPORT_SCALE);
 
-    // 1. Sky background
-    drawSkyBackdrop(ctx, CANVAS_WIDTH, canvasHeight, theme);
+    const cardX = outerPadX;
+    const cardY = isStory ? Math.round((canvasHeight - cardHeight) / 2) : 0;
 
-    // 2. Top Bluesky butterfly mark
-    drawButterflyMark(ctx, CANVAS_WIDTH / 2, OUTER_PAD_TOP / 2, 34, palette.brandColor);
+    if (isStory) {
+        // 1. Vertical sky background (Instagram Story mode)
+        drawSkyBackdrop(ctx, CANVAS_WIDTH, canvasHeight, theme);
 
-    // 3. Post card container with shadow
-    const cardX = OUTER_PAD_X;
-    const cardY = OUTER_PAD_TOP;
+        // 2. Top Bluesky butterfly mark centered above the card
+        const topSpaceMid = Math.max(44, cardY - 46);
+        drawButterflyMark(ctx, CANVAS_WIDTH / 2, topSpaceMid, 40, palette.brandColor);
 
-    ctx.save();
-    ctx.shadowColor = palette.cardShadow;
-    ctx.shadowBlur = 32;
-    ctx.shadowOffsetY = 12;
-    drawRoundedRect(ctx, cardX, cardY, CARD_WIDTH, cardHeight, 22);
-    ctx.fillStyle = palette.cardBg;
-    ctx.fill();
-    ctx.restore();
+        // 3. Post card container with shadow
+        ctx.save();
+        ctx.shadowColor = palette.cardShadow;
+        ctx.shadowBlur = 36;
+        ctx.shadowOffsetY = 14;
+        drawRoundedRect(ctx, cardX, cardY, cardWidth, cardHeight, cardRadius);
+        ctx.fillStyle = palette.cardBg;
+        ctx.fill();
+        ctx.restore();
 
-    drawRoundedRect(ctx, cardX, cardY, CARD_WIDTH, cardHeight, 22);
-    ctx.strokeStyle = palette.cardBorder;
-    ctx.lineWidth = 1;
-    ctx.stroke();
+        drawRoundedRect(ctx, cardX, cardY, cardWidth, cardHeight, cardRadius);
+        ctx.strokeStyle = palette.cardBorder;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+    } else {
+        // Card-only mode (real Bluesky "As image" — crisp standalone card, no sky padding)
+        drawRoundedRect(ctx, cardX, cardY, cardWidth, cardHeight, cardRadius);
+        ctx.fillStyle = palette.cardBg;
+        ctx.fill();
+        ctx.strokeStyle = palette.cardBorder;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+    }
 
     // 4. Author header
     let cursorY = cardY + CARD_PAD;
@@ -533,7 +578,8 @@ export async function renderPostToCanvas(post: Post, theme: ShareImageTheme): Pr
     );
 
     const nameX = contentX + avatarSize + 14;
-    const nameMaxW = INNER_WIDTH - avatarSize - 14;
+    const logoReserve = isStory ? 0 : 38;
+    const nameMaxW = innerWidth - avatarSize - 14 - logoReserve;
     const displayName = post.author?.displayName || post.author?.handle || '';
 
     ctx.font = `700 17px ${FONT_FAMILY}`;
@@ -574,6 +620,17 @@ export async function renderPostToCanvas(post: Post, theme: ShareImageTheme): Pr
     ctx.fillStyle = palette.textSecondary;
     ctx.fillText(`@${post.author?.handle || ''}`, nameX, cursorY + 26);
 
+    // Card-only mode places the Bluesky butterfly logo inside the top-right header corner
+    if (!isStory) {
+        drawButterflyMark(
+            ctx,
+            cardX + cardWidth - CARD_PAD - 14,
+            cursorY + 18,
+            26,
+            palette.accent
+        );
+    }
+
     cursorY += headerHeight;
 
     // 5. Post body text with accent entities
@@ -600,23 +657,23 @@ export async function renderPostToCanvas(post: Post, theme: ShareImageTheme): Pr
         const radius = 14;
 
         ctx.save();
-        drawRoundedRect(ctx, contentX, cursorY, INNER_WIDTH, mediaH, radius);
+        drawRoundedRect(ctx, contentX, cursorY, innerWidth, mediaH, radius);
         ctx.clip();
 
         if (mediaAssets.length === 1) {
-            drawImageCover(ctx, mediaAssets[0].img, contentX, cursorY, INNER_WIDTH, mediaH, 0);
+            drawImageCover(ctx, mediaAssets[0].img, contentX, cursorY, innerWidth, mediaH, 0);
         } else if (mediaAssets.length === 2) {
-            const halfW = (INNER_WIDTH - gap) / 2;
+            const halfW = (innerWidth - gap) / 2;
             drawImageCover(ctx, mediaAssets[0].img, contentX, cursorY, halfW, mediaH, 0);
             drawImageCover(ctx, mediaAssets[1].img, contentX + halfW + gap, cursorY, halfW, mediaH, 0);
         } else if (mediaAssets.length === 3) {
-            const halfW = (INNER_WIDTH - gap) / 2;
+            const halfW = (innerWidth - gap) / 2;
             const halfH = (mediaH - gap) / 2;
             drawImageCover(ctx, mediaAssets[0].img, contentX, cursorY, halfW, mediaH, 0);
             drawImageCover(ctx, mediaAssets[1].img, contentX + halfW + gap, cursorY, halfW, halfH, 0);
             drawImageCover(ctx, mediaAssets[2].img, contentX + halfW + gap, cursorY + halfH + gap, halfW, halfH, 0);
         } else {
-            const halfW = (INNER_WIDTH - gap) / 2;
+            const halfW = (innerWidth - gap) / 2;
             const halfH = (mediaH - gap) / 2;
             drawImageCover(ctx, mediaAssets[0].img, contentX, cursorY, halfW, halfH, 0);
             drawImageCover(ctx, mediaAssets[1].img, contentX + halfW + gap, cursorY, halfW, halfH, 0);
@@ -626,7 +683,7 @@ export async function renderPostToCanvas(post: Post, theme: ShareImageTheme): Pr
 
         // Video play overlay badge if first media is a video thumbnail
         if (mediaAssets.length === 1 && mediaAssets[0].isVideoThumb) {
-            const cx = contentX + INNER_WIDTH / 2;
+            const cx = contentX + innerWidth / 2;
             const cy = cursorY + mediaH / 2;
             ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
             ctx.beginPath();
@@ -642,7 +699,7 @@ export async function renderPostToCanvas(post: Post, theme: ShareImageTheme): Pr
         }
         ctx.restore();
 
-        drawRoundedRect(ctx, contentX, cursorY, INNER_WIDTH, mediaH, radius);
+        drawRoundedRect(ctx, contentX, cursorY, innerWidth, mediaH, radius);
         ctx.strokeStyle = palette.cardBorder;
         ctx.lineWidth = 1;
         ctx.stroke();
@@ -654,7 +711,7 @@ export async function renderPostToCanvas(post: Post, theme: ShareImageTheme): Pr
     if (post.quotePost) {
         cursorY += 16;
         const qH = 24 + 22 + (quoteLines.length > 0 ? 6 + quoteLines.length * QUOTE_LINE_H : 0);
-        drawRoundedRect(ctx, contentX, cursorY, INNER_WIDTH, qH, 14);
+        drawRoundedRect(ctx, contentX, cursorY, innerWidth, qH, 14);
         ctx.fillStyle = palette.quoteBg;
         ctx.fill();
         ctx.strokeStyle = palette.quoteBorder;
@@ -683,7 +740,7 @@ export async function renderPostToCanvas(post: Post, theme: ShareImageTheme): Pr
         ctx.font = `400 13px ${FONT_FAMILY}`;
         ctx.fillStyle = palette.textSecondary;
         const qHandle = ` @${post.quotePost.author?.handle || ''}`;
-        if (qx + 27 + qNameW + ctx.measureText(qHandle).width < contentX + INNER_WIDTH - 14) {
+        if (qx + 27 + qNameW + ctx.measureText(qHandle).width < contentX + innerWidth - 14) {
             ctx.fillText(qHandle, qx + 27 + qNameW, qy + 2);
         }
 
@@ -708,14 +765,22 @@ export async function renderPostToCanvas(post: Post, theme: ShareImageTheme): Pr
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(contentX, cursorY);
-    ctx.lineTo(contentX + INNER_WIDTH, cursorY);
+    ctx.lineTo(contentX + innerWidth, cursorY);
     ctx.stroke();
 
     cursorY += 14;
     const timestamp = formatFullTimestamp(post.createdAt);
     ctx.font = `400 13.5px ${FONT_FAMILY}`;
     ctx.fillStyle = palette.textSecondary;
+    ctx.textAlign = 'left';
     ctx.fillText(timestamp, contentX, cursorY);
+
+    if (!isStory) {
+        ctx.font = `500 13px ${FONT_FAMILY}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(window.location.host || 'bsky.app', cardX + cardWidth - CARD_PAD, cursorY);
+        ctx.textAlign = 'left';
+    }
     cursorY += 18;
 
     if (hasStats) {
@@ -740,12 +805,14 @@ export async function renderPostToCanvas(post: Post, theme: ShareImageTheme): Pr
         }
     }
 
-    // 9. Bottom subtle watermark domain
-    ctx.font = `600 13px ${FONT_FAMILY}`;
-    ctx.fillStyle = palette.footerText;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(window.location.host || 'bsky.app', CANVAS_WIDTH / 2, cardY + cardHeight + OUTER_PAD_BOTTOM / 2);
+    // 9. Bottom subtle watermark domain for vertical Story mode
+    if (isStory) {
+        ctx.font = `600 14px ${FONT_FAMILY}`;
+        ctx.fillStyle = palette.footerText;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(window.location.host || 'bsky.app', CANVAS_WIDTH / 2, cardY + cardHeight + 46);
+    }
 
     return canvas;
 }

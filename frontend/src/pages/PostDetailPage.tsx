@@ -65,6 +65,7 @@ import {
 import { BsPatchCheckFill } from 'react-icons/bs';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../utils/classNames';
+import { canSharePostAsImage } from '../utils/sharePostImage';
 import api from '../utils/api';
 import { followUserAsync, unfollowUserAsync, muteUserAsync, unmuteUserAsync, blockUserAsync, unblockUserAsync } from '../redux/slices/userSlice';
 import {
@@ -616,12 +617,12 @@ const PostDetailPage: React.FC = () => {
             icon: <FiSend />,
             onClick: () => openShareModal(post),
         }] : []),
-        {
+        ...(canSharePostAsImage(post) ? [{
             id: 'share-image',
-            label: t('post.share_as_image', 'Share as image'),
+            label: t('post.share_as_image', 'As image'),
             icon: <FiImage />,
             onClick: () => dispatch(openSharePostImage(post)),
-        },
+        }] : []),
         {
             id: 'embed-post',
             label: t('post.embed_post'),
