@@ -21,6 +21,43 @@ export interface ActorStatus {
     createdAt?: string;
 }
 
+export interface DraftPostItem {
+    text: string;
+    langs?: string[];
+    labels?: string[];
+    replyRestriction?: string;
+    allowQuotes?: boolean;
+    externalUrl?: string;
+    externalTitle?: string;
+    externalDescription?: string;
+    quoteUri?: string;
+    quoteCid?: string;
+}
+
+export interface PostDraft {
+    id: string;
+    createdAt: string;
+    updatedAt: string;
+    deviceId?: string;
+    deviceName?: string;
+    posts: DraftPostItem[];
+}
+
+export interface SaveDraftPayload {
+    text: string;
+    langs?: string[];
+    labels?: string[];
+    replyRestriction?: string;
+    allowQuotes?: boolean;
+    externalUrl?: string;
+    externalTitle?: string;
+    externalDescription?: string;
+    quoteUri?: string;
+    quoteCid?: string;
+    deviceId?: string;
+    deviceName?: string;
+}
+
 export interface User {
     id: string;
     username: string;

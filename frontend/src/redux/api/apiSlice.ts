@@ -49,6 +49,6 @@ export const apiSlice = createApi({
             return fetchWithTimeout(input, init, timeout);
         },
     }),
-    tagTypes: ['Auth', 'Settings', 'Post', 'User', 'Feed', 'List', 'Notification', 'Trending'],
+    tagTypes: ['Auth', 'Settings', 'Post', 'User', 'Feed', 'List', 'Notification', 'Trending', 'Drafts'],
     endpoints: () => ({}),
 });

@@ -53,6 +53,8 @@ public partial class BSkyDbContext : DbContext
 
     public virtual DbSet<ProfileLink> ProfileLinks { get; set; }
 
+    public virtual DbSet<PostDraft> PostDrafts { get; set; }
+
     public virtual DbSet<Repost> Reposts { get; set; }
 
     public virtual DbSet<User> Users { get; set; }
@@ -827,6 +829,24 @@ public partial class BSkyDbContext : DbContext
                 .HasForeignKey(d => d.UserId)
                 .OnDelete(DeleteBehavior.Cascade)
                 .HasConstraintName("FK_ProfileLinkUser");
+        });
+
+        modelBuilder.Entity<PostDraft>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasDefaultValueSql("(newsequentialid())");
+            entity.Property(e => e.DraftId).IsRequired().HasMaxLength(64);
+            entity.Property(e => e.PayloadJson).IsRequired().HasColumnType("nvarchar(max)");
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("(getutcdate())");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("(getutcdate())");
+
+            entity.HasIndex(e => new { e.UserId, e.DraftId }, "IX_PostDrafts_UserId_DraftId").IsUnique();
+
+            entity.HasOne(d => d.User)
+                .WithMany()
+                .HasForeignKey(d => d.UserId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_PostDraftUser");
         });
 
         modelBuilder.Entity<ModerationNotice>(entity =>

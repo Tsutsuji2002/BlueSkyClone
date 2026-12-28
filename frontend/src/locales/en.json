@@ -1651,5 +1651,25 @@
         "started_toast": "Live status is now active.",
         "ended_toast": "Live status ended.",
         "error_toast": "Failed to update live status."
+    },
+    "drafts": {
+        "title": "Drafts",
+        "save_draft": "Save draft",
+        "discard": "Discard",
+        "keep_editing": "Keep editing",
+        "save_prompt_title": "Save this post as a draft?",
+        "save_prompt_desc": "You can finish editing it later from your Drafts.",
+        "media_not_saved_note": "Attached images, videos, or GIFs aren't saved in drafts yet — only text, links, quote, language, and settings are kept.",
+        "saved_toast": "Draft saved.",
+        "updated_toast": "Draft updated.",
+        "deleted_toast": "Draft deleted.",
+        "save_error": "Failed to save draft.",
+        "delete_error": "Failed to delete draft.",
+        "load_error": "Could not load drafts from Bluesky.",
+        "empty_title": "No drafts yet",
+        "empty_desc": "When you save a post for later, it will appear here synced across Bluesky.",
+        "quoted_post": "Quoted post",
+        "untitled": "Untitled draft",
+        "delete": "Delete draft"
     }
 }

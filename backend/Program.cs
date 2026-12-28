@@ -190,6 +190,7 @@ if (builder.Environment.IsDevelopment())
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IUserService, UserService>();
+builder.Services.AddScoped<IDraftService, DraftService>();
 builder.Services.AddScoped<IPostService, PostService>();
 builder.Services.AddScoped<IFeedService, FeedService>();
 builder.Services.AddScoped<IChatService, ChatService>();
@@ -747,6 +748,32 @@ END
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to verify ProfileLinks schema.");
+        }
+
+        // Dedicated PostDrafts schema creation
+        try
+        {
+            context.Database.ExecuteSqlRaw(@"
+IF OBJECT_ID('PostDrafts', 'U') IS NULL
+BEGIN
+    CREATE TABLE [PostDrafts] (
+        [Id] uniqueidentifier NOT NULL DEFAULT NEWSEQUENTIALID(),
+        [UserId] uniqueidentifier NOT NULL,
+        [DraftId] nvarchar(64) NOT NULL,
+        [PayloadJson] nvarchar(max) NOT NULL,
+        [CreatedAt] datetime2 NOT NULL DEFAULT GETUTCDATE(),
+        [UpdatedAt] datetime2 NOT NULL DEFAULT GETUTCDATE(),
+        CONSTRAINT [PK_PostDrafts] PRIMARY KEY ([Id]),
+        CONSTRAINT [FK_PostDraftUser] FOREIGN KEY ([UserId]) REFERENCES [Users]([Id]) ON DELETE CASCADE
+    );
+    CREATE UNIQUE INDEX [IX_PostDrafts_UserId_DraftId] ON [PostDrafts] ([UserId], [DraftId]);
+END
+");
+            logger.LogInformation("Verified PostDrafts schema.");
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to verify PostDrafts schema.");
         }
 
         // Dedicated ModerationInbox schema creation

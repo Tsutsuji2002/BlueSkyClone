@@ -1117,6 +1117,43 @@ namespace BSkyClone.Migrations
                     b.ToTable("Posts");
                 });
 
+            modelBuilder.Entity("BSkyClone.Models.PostDraft", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValueSql("(newsequentialid())");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("(getutcdate())");
+
+                    b.Property<string>("DraftId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("(getutcdate())");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex(new[] { "UserId", "DraftId" }, "IX_PostDrafts_UserId_DraftId")
+                        .IsUnique();
+
+                    b.ToTable("PostDrafts");
+                });
+
             modelBuilder.Entity("BSkyClone.Models.PostMedium", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2373,6 +2410,18 @@ namespace BSkyClone.Migrations
                     b.Navigation("ReplyToPost");
 
                     b.Navigation("RootPost");
+                });
+
+            modelBuilder.Entity("BSkyClone.Models.PostDraft", b =>
+                {
+                    b.HasOne("BSkyClone.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_PostDraftUser");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("BSkyClone.Models.PostMedium", b =>

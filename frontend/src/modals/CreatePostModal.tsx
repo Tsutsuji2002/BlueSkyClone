@@ -12,7 +12,14 @@ import { useTranslation } from 'react-i18next';
 import { POST_CHARACTER_LIMIT, ALL_LANGUAGES } from '../constants';
 import { detectLanguage } from '../utils/languageDetector';
 import EmojiPicker, { EmojiClickData, Theme } from 'emoji-picker-react';
-import { PostImage, PostVideo, LinkPreview } from '../types';
+import { PostImage, PostVideo, LinkPreview, PostDraft } from '../types';
+import {
+    useGetDraftsQuery,
+    useCreateDraftMutation,
+    useUpdateDraftMutation,
+    useDeleteDraftMutation,
+} from '../redux/api/draftsApi';
+import DraftsModal from './DraftsModal';
 import AltTextModal from '../modals/AltTextModal';
 import { cn } from '../utils/classNames';
 import { getLinkMetadata } from '../utils/linkMetadata';
@@ -72,6 +79,17 @@ const CreatePostModal: React.FC = () => {
     const [selectedGifUrl, setSelectedGifUrl] = useState<string | null>(null);
     const [labels, setLabels] = useState<string[]>([]);
     const [isLabelDropdownOpen, setIsLabelDropdownOpen] = useState(false);
+
+    // Drafts state
+    const [isDraftsOpen, setIsDraftsOpen] = useState(false);
+    const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
+    const [loadedDraftQuote, setLoadedDraftQuote] = useState<{ uri: string; cid?: string } | null>(null);
+    const { data: draftsData } = useGetDraftsQuery({ limit: 50 }, { skip: !isOpen || isEditing || !user });
+    const [createDraft, { isLoading: isCreatingDraft }] = useCreateDraftMutation();
+    const [updateDraft, { isLoading: isUpdatingDraft }] = useUpdateDraftMutation();
+    const [deleteDraft] = useDeleteDraftMutation();
+    const isSavingDraft = isCreatingDraft || isUpdatingDraft;
+    const draftCount = draftsData?.drafts?.length ?? 0;
 
     const { results: mentionResults, isLoading: isMentionLoading } = useUserSearch(mentionSearch);
 
@@ -282,12 +300,99 @@ const CreatePostModal: React.FC = () => {
     };
 
     const handleClose = () => {
-        const hasContent = content.trim().length > 0 || images.length > 0 || !!video;
+        const hasContent = content.trim().length > 0 || images.length > 0 || !!video || !!selectedGifUrl || !!linkPreview || !!loadedDraftQuote;
 
         if (hasContent) {
             setShowConfirm(true);
         } else {
             performClose();
+        }
+    };
+
+    const handleSelectDraft = (draft: PostDraft) => {
+        const firstPost = draft.posts?.[0];
+        setActiveDraftId(draft.id);
+        setContent(firstPost?.text || '');
+        setImages([]);
+        setImageFiles([]);
+        setVideo(null);
+        setVideoFile(null);
+        setSelectedGifUrl(null);
+        setLabels(firstPost?.labels ?? []);
+        setReplyRestriction(firstPost?.replyRestriction || authSettings?.defaultReplyRestriction || 'anyone');
+        setAllowQuotes(firstPost?.allowQuotes ?? authSettings?.defaultAllowQuotes ?? true);
+        if (firstPost?.langs && firstPost.langs.length > 0) {
+            setPostLanguage(firstPost.langs[0]);
+            setIsLanguageManual(true);
+        } else {
+            setPostLanguage('');
+            setIsLanguageManual(false);
+        }
+        if (firstPost?.externalUrl) {
+            setStickyLink(firstPost.externalUrl);
+            let domain = firstPost.externalUrl;
+            try {
+                domain = new URL(firstPost.externalUrl).hostname.replace(/^www\./i, '');
+            } catch {
+                // Keep raw URL as fallback domain label
+            }
+            setLinkPreview({
+                url: firstPost.externalUrl,
+                domain,
+                title: firstPost.externalTitle || firstPost.externalUrl,
+                description: firstPost.externalDescription || '',
+            });
+        } else {
+            setStickyLink(null);
+            setLinkPreview(null);
+        }
+        if (firstPost?.quoteUri) {
+            setLoadedDraftQuote({ uri: firstPost.quoteUri, cid: firstPost.quoteCid });
+        } else {
+            setLoadedDraftQuote(null);
+        }
+        setIsDraftsOpen(false);
+    };
+
+    const handleSaveDraft = async () => {
+        if (isSavingDraft) return;
+        const quoteUri = isQuoting ? (postToQuote?.uri || postToQuote?.id) : loadedDraftQuote?.uri;
+        const quoteCid = isQuoting ? postToQuote?.cid : loadedDraftQuote?.cid;
+        const payload = {
+            text: content,
+            langs: postLanguage ? [postLanguage] : undefined,
+            labels: labels.length > 0 ? labels : undefined,
+            replyRestriction,
+            allowQuotes,
+            externalUrl: linkPreview?.url || undefined,
+            externalTitle: linkPreview?.title || undefined,
+            externalDescription: linkPreview?.description || undefined,
+            quoteUri: quoteUri || undefined,
+            quoteCid: quoteCid || undefined,
+            deviceName: 'Web',
+        };
+
+        if (!payload.text.trim() && !payload.externalUrl && !payload.quoteUri) {
+            dispatch(showToast({ message: t('drafts.media_not_saved_note', 'Attached images, videos, or GIFs aren\'t saved in drafts yet — add some text to save a draft.'), type: 'info' }));
+            setShowConfirm(false);
+            return;
+        }
+
+        try {
+            if (activeDraftId) {
+                await updateDraft({ id: activeDraftId, body: payload }).unwrap();
+                dispatch(showToast({ message: t('drafts.updated_toast', 'Draft updated.'), type: 'success' }));
+            } else {
+                await createDraft(payload).unwrap();
+                dispatch(showToast({ message: t('drafts.saved_toast', 'Draft saved.'), type: 'success' }));
+            }
+            setShowConfirm(false);
+            performClose();
+        } catch (error) {
+            const msg =
+                (error as { data?: { message?: string }; message?: string })?.data?.message ||
+                t('drafts.save_error', 'Failed to save draft.');
+            dispatch(showToast({ message: msg, type: 'error' }));
         }
     };
 
@@ -317,6 +422,10 @@ const CreatePostModal: React.FC = () => {
         setIsLanguageManual(false);
         setLabels([]);
         setIsLabelDropdownOpen(false);
+        setIsDraftsOpen(false);
+        setActiveDraftId(null);
+        setLoadedDraftQuote(null);
+        setShowConfirm(false);
         consumePendingComposerFiles();
     };
 
@@ -364,10 +473,13 @@ const CreatePostModal: React.FC = () => {
                     linkPreview: linkPreview || undefined,
                     gifUrl: selectedGifUrl || undefined,
                     labels: labels.length > 0 ? labels : undefined,
-                    quotePostId: isQuoting ? (postToQuote?.uri || postToQuote?.id) : undefined,
+                    quotePostId: isQuoting ? (postToQuote?.uri || postToQuote?.id) : loadedDraftQuote?.uri,
                     replyRestriction, // Add interaction settings
                     allowQuotes,      // Add interaction settings
                 })).unwrap();
+                if (activeDraftId) {
+                    void deleteDraft(activeDraftId);
+                }
                 dispatch(showToast({ message: t('post.created_success'), type: 'success' }));
             }
             performClose();
@@ -523,7 +635,23 @@ const CreatePostModal: React.FC = () => {
                         >
                             {t('common.cancel', 'Cancel')}
                         </button>
-                        <span className="text-[15px] font-bold text-gray-400">{t('common.drafts', 'Drafts')}</span>
+                        {!isEditing ? (
+                            <button
+                                type="button"
+                                onClick={() => setIsDraftsOpen(true)}
+                                disabled={isPostLoading}
+                                className="inline-flex items-center gap-1.5 text-[15px] font-bold text-[#006AFF] hover:bg-[#e5f0ff] dark:hover:bg-primary-900/20 px-3 py-1 rounded-full transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                                <span>{t('drafts.title', 'Drafts')}</span>
+                                {draftCount > 0 && (
+                                    <span className="text-[12px] leading-none font-semibold px-1.5 py-0.5 rounded-full bg-[#eff2f6] dark:bg-dark-bg text-[#405168] dark:text-dark-text-secondary">
+                                        {draftCount}
+                                    </span>
+                                )}
+                            </button>
+                        ) : (
+                            <span className="text-[15px] font-bold text-gray-400">{t('post.edit_post', 'Edit post')}</span>
+                        )}
                         <div className="flex items-center gap-3">
                             {(isVideoProcessing || isPostLoading) && (
                                 <div className="flex items-center gap-2 text-sm text-gray-500 animate-pulse">
@@ -946,17 +1074,79 @@ const CreatePostModal: React.FC = () => {
                 </div>
             )}
 
-            {/* Discard Confirmation Modal */}
-            <ConfirmModal
-                isOpen={showConfirm}
-                onClose={() => setShowConfirm(false)}
-                onConfirm={performClose}
-                title={t('post.discard_title')}
-                message={t('post.discard_message')}
-                confirmLabel={t('post.discard_confirm')}
-                cancelLabel={t('post.discard_cancel')}
-                variant="danger"
+            {/* Drafts Picker Modal */}
+            <DraftsModal
+                isOpen={isDraftsOpen}
+                onClose={() => setIsDraftsOpen(false)}
+                onSelectDraft={handleSelectDraft}
             />
+
+            {/* Discard / Save Draft Prompt */}
+            {isEditing ? (
+                <ConfirmModal
+                    isOpen={showConfirm}
+                    onClose={() => setShowConfirm(false)}
+                    onConfirm={performClose}
+                    title={t('post.discard_title')}
+                    message={t('post.discard_message')}
+                    confirmLabel={t('post.discard_confirm')}
+                    cancelLabel={t('post.discard_cancel')}
+                    variant="danger"
+                />
+            ) : (
+                showConfirm && (
+                    <div
+                        className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/70 animate-in fade-in duration-150"
+                        onClick={() => setShowConfirm(false)}
+                    >
+                        <div
+                            role="dialog"
+                            aria-modal="true"
+                            aria-label={t('drafts.save_prompt_title', 'Save this post as a draft?')}
+                            onClick={(e) => e.stopPropagation()}
+                            className="w-full max-w-[380px] rounded-[20px] border border-[#c0cad8] dark:border-dark-border bg-white dark:bg-dark-bg p-6 shadow-2xl"
+                        >
+                            <h3 className="text-[19px] font-bold text-gray-900 dark:text-white leading-snug">
+                                {t('drafts.save_prompt_title', 'Save this post as a draft?')}
+                            </h3>
+                            <p className="text-[14px] text-[#405168] dark:text-dark-text-secondary mt-2">
+                                {t('drafts.save_prompt_desc', 'You can finish editing it later from your Drafts.')}
+                            </p>
+                            {(images.length > 0 || !!video || !!selectedGifUrl) && (
+                                <p className="text-[12.5px] text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 rounded-[10px] px-3 py-2 mt-3">
+                                    {t('drafts.media_not_saved_note', "Attached images, videos, or GIFs aren't saved in drafts yet — only text, links, quote, language, and settings are kept.")}
+                                </p>
+                            )}
+                            <div className="flex flex-col gap-2 mt-5">
+                                <button
+                                    type="button"
+                                    onClick={() => { void handleSaveDraft(); }}
+                                    disabled={isSavingDraft}
+                                    className="w-full rounded-full py-2.5 px-5 bg-[#006AFF] hover:bg-[#0059d6] text-white font-semibold text-[15px] transition-colors disabled:opacity-60 cursor-pointer"
+                                >
+                                    {isSavingDraft ? t('common.saving', 'Saving…') : t('drafts.save_draft', 'Save draft')}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={performClose}
+                                    disabled={isSavingDraft}
+                                    className="w-full rounded-full py-2.5 px-5 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400 font-semibold text-[15px] transition-colors cursor-pointer"
+                                >
+                                    {t('drafts.discard', 'Discard')}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowConfirm(false)}
+                                    disabled={isSavingDraft}
+                                    className="w-full rounded-full py-2 px-5 text-[#405168] dark:text-dark-text-secondary hover:bg-gray-100 dark:hover:bg-dark-surface font-medium text-[14.5px] transition-colors cursor-pointer"
+                                >
+                                    {t('drafts.keep_editing', 'Keep editing')}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )
+            )}
         </>
     );
 };
