@@ -415,6 +415,8 @@ const authSlice = createSlice({
                     state.user = {
                         ...state.user,
                         ...payload,
+                        // Explicitly overwrite nullable pronouns since backend omits null fields (WhenWritingNull)
+                        pronouns: payload.pronouns ?? undefined,
                         avatarUrl: normalizedAvatar,
                         avatar: normalizedAvatar,
                         coverImage: normalizedCover,

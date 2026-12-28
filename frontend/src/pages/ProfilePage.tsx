@@ -221,6 +221,7 @@ const ProfilePage: React.FC = () => {
             avatar: currentUser.avatar,
             coverImage: currentUser.coverImage,
             displayName: currentUser.displayName,
+            pronouns: currentUser.pronouns,
             bio: currentUser.bio,
             profileLinks: currentUser.profileLinks !== undefined ? currentUser.profileLinks : profileUser.profileLinks,
         };
