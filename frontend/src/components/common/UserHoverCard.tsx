@@ -22,6 +22,7 @@ interface HoverCardUser {
     id: string;
     handle?: string;
     displayName?: string;
+    pronouns?: string;
     avatar?: string;
     avatarUrl?: string;
     bio?: string;
@@ -39,6 +40,7 @@ interface FullProfile {
     id: string;
     handle: string;
     displayName: string;
+    pronouns?: string;
     avatar?: string;
     avatarUrl?: string;
     bio?: string;
@@ -124,6 +126,7 @@ const UserHoverCard: React.FC<UserHoverCardProps> = ({ user, children, disabled 
                 id: globalProfile!.id,
                 handle: globalProfile!.handle,
                 displayName: globalProfile!.displayName || '',
+                pronouns: globalProfile!.pronouns,
                 avatar: globalProfile!.avatarUrl || globalProfile!.avatar,
                 avatarUrl: globalProfile!.avatarUrl || globalProfile!.avatar,
                 bio: globalProfile!.bio,
@@ -158,6 +161,7 @@ const UserHoverCard: React.FC<UserHoverCardProps> = ({ user, children, disabled 
                     id: profileData.id || user.id,
                     handle: profileData.handle || user.handle || '',
                     displayName: profileData.displayName || user.displayName || '',
+                    pronouns: profileData.pronouns ?? user.pronouns,
                     avatar: profileData.avatar || profileData.avatarUrl || user.avatar,
                     avatarUrl: profileData.avatarUrl || profileData.avatar || user.avatarUrl,
                     bio: profileData.bio,
@@ -415,13 +419,18 @@ const UserHoverCard: React.FC<UserHoverCardProps> = ({ user, children, disabled 
                                 {isVerified && <BsPatchCheckFill className="text-blue-500 flex-shrink-0" size={14} />}
                             </div>
                             {handle && (
-                                <div className="flex items-center gap-2 mt-0.5 min-w-0">
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 min-w-0">
                                     <div
                                         className="min-w-0 truncate text-[14px] text-gray-500 dark:text-dark-text-secondary"
                                         title={handle}
                                     >
                                         {formatHandleText(handle)}
                                     </div>
+                                    {(profile?.pronouns || user.pronouns) && (
+                                        <span className="flex-shrink-0 text-[13px] text-gray-400 dark:text-dark-text-secondary">
+                                            · {profile?.pronouns || user.pronouns}
+                                        </span>
+                                    )}
                                     {isFollowedBy && (
                                         <span className="bg-gray-100 dark:bg-dark-surface text-gray-600 dark:text-gray-300 px-1.5 py-0.5 rounded text-[11px] font-bold">
                                             {t('profile.follows_you')}

@@ -5,6 +5,7 @@ namespace BSkyClone.DTOs;
 public class UpdateProfileRequest
 {
     public string? DisplayName { get; set; }
+    public string? Pronouns { get; set; }
     public string? Bio { get; set; }
     public string? Location { get; set; }
     public string? Website { get; set; }

@@ -56,6 +56,7 @@ public class UserController : ControllerBase
                 user.Did
             )
             {
+                Pronouns = user.Pronouns,
                 ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
             };
 
@@ -105,6 +106,7 @@ public class UserController : ControllerBase
                 user.Did
             )
             {
+                Pronouns = user.Pronouns,
                 ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
             };
 
@@ -197,6 +199,7 @@ public class UserController : ControllerBase
                     user.Did
                 )
                 {
+                    Pronouns = user.Pronouns,
                     ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
                 };
                 return Ok(userDto);

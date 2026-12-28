@@ -513,6 +513,11 @@ BEGIN
     ALTER TABLE [Users] ADD [EmailConfirmed] bit NOT NULL DEFAULT 1;
 END
 
+IF COL_LENGTH('Users', 'Pronouns') IS NULL
+BEGIN
+    ALTER TABLE [Users] ADD [Pronouns] nvarchar(200) NULL;
+END
+
 IF COL_LENGTH('MutedWords', 'CreatedAt') IS NULL
 BEGIN
     ALTER TABLE [MutedWords] ADD [CreatedAt] datetime2 NOT NULL CONSTRAINT [DF_MutedWords_CreatedAt] DEFAULT ((getutcdate()));

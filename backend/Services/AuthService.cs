@@ -277,6 +277,7 @@ public class AuthService : IAuthService
                 var profileRoot = profileDoc.RootElement;
 
                 if (profileRoot.TryGetProperty("displayName", out var dn)) user.DisplayName = dn.GetString();
+                if (profileRoot.TryGetProperty("pronouns", out var pr)) user.Pronouns = pr.GetString();
                 if (profileRoot.TryGetProperty("avatar", out var av)) user.AvatarUrl = av.GetString();
                 if (profileRoot.TryGetProperty("description", out var bio)) user.Bio = bio.GetString();
                 if (profileRoot.TryGetProperty("banner", out var banner)) user.CoverImageUrl = banner.GetString();
@@ -321,6 +322,7 @@ public class AuthService : IAuthService
         // Broadcast Real-time Profile Update (Sync from Bluesky)
         var userDto = new UserDto(user.Id, user.Username, user.Handle, user.Email, user.DisplayName, user.AvatarUrl, user.CoverImageUrl, user.Bio, user.Location, user.Website, user.DateOfBirth, user.FollowersCount, user.FollowingCount, user.PostsCount, user.Role, null, user.IsVerified, user.Did)
         {
+            Pronouns = user.Pronouns,
             ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
         };
         await _postHubContext.Clients.All.SendAsync("UserUpdated", userDto);
@@ -501,12 +503,17 @@ public class AuthService : IAuthService
             var profileRoot = profileDoc.RootElement;
 
             if (profileRoot.TryGetProperty("displayName", out var dn)) user.DisplayName = dn.GetString();
+            if (profileRoot.TryGetProperty("pronouns", out var pr)) user.Pronouns = pr.GetString();
             if (profileRoot.TryGetProperty("avatar", out var av)) user.AvatarUrl = av.GetString();
             
             await _unitOfWork.CompleteAsync();
 
             // Broadcast Real-time Profile Sync
-            var userDtoSync = new UserDto(user.Id, user.Username, user.Handle, user.Email, user.DisplayName, user.AvatarUrl, user.CoverImageUrl, user.Bio, user.Location, user.Website, user.DateOfBirth, user.FollowersCount, user.FollowingCount, user.PostsCount, user.Role, null, user.IsVerified, user.Did);
+            var userDtoSync = new UserDto(user.Id, user.Username, user.Handle, user.Email, user.DisplayName, user.AvatarUrl, user.CoverImageUrl, user.Bio, user.Location, user.Website, user.DateOfBirth, user.FollowersCount, user.FollowingCount, user.PostsCount, user.Role, null, user.IsVerified, user.Did)
+            {
+                Pronouns = user.Pronouns,
+                ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
+            };
             await _postHubContext.Clients.All.SendAsync("UserUpdated", userDtoSync, ct);
         }
 
@@ -688,6 +695,7 @@ public class AuthService : IAuthService
             user.EmailConfirmed
         )
         {
+            Pronouns = user.Pronouns,
             ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
         };
 

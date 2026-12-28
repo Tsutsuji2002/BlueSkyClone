@@ -512,6 +512,7 @@ public partial class BSkyDbContext : DbContext
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("(getutcdate())");
             entity.Property(e => e.Did).HasMaxLength(100);
             entity.Property(e => e.DisplayName).HasMaxLength(256);
+            entity.Property(e => e.Pronouns).HasMaxLength(200);
             entity.Property(e => e.Email).HasMaxLength(256);
             entity.Property(e => e.FollowersCount).HasDefaultValue(0);
             entity.Property(e => e.FollowingCount).HasDefaultValue(0);

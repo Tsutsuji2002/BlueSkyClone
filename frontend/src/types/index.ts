@@ -13,6 +13,7 @@ export interface User {
     id: string;
     username: string;
     displayName: string;
+    pronouns?: string;
     handle: string; // e.g., "user.bsky.social"
     email?: string;
     avatar?: string;

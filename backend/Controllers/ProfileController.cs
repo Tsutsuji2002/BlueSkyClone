@@ -247,6 +247,7 @@ public class ProfileController : ControllerBase
             MutedBy = mutedBy,
             MuteInfo = muteInfo,
             PinnedPost = pinnedPostDto,
+            Pronouns = user.Pronouns,
             ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
         };
 
@@ -431,6 +432,7 @@ public class ProfileController : ControllerBase
             MutedBy = mutedById,
             MuteInfo = muteInfo,
             PinnedPost = pinnedPostDto,
+            Pronouns = user.Pronouns,
             ProfileLinks = UserDto.MapProfileLinks(user.ProfileLinks)
         };
 
@@ -820,7 +822,10 @@ public class ProfileController : ControllerBase
             null,
             user.IsVerified,
             user.Did
-        );
+        )
+        {
+            Pronouns = user.Pronouns
+        };
 
         if (status != null && viewerId.HasValue && viewerId != user.Id)
         {

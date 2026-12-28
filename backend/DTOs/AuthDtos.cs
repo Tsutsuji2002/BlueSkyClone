@@ -91,6 +91,9 @@ public record UserDto(
     [JsonPropertyName("pinnedPost")]
     public PostDto? PinnedPost { get; set; }
 
+    [JsonPropertyName("pronouns")]
+    public string? Pronouns { get; init; }
+
     [JsonPropertyName("profileLinks")]
     public List<ProfileLinkDto>? ProfileLinks { get; init; }
 

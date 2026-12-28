@@ -637,12 +637,22 @@ const ProfilePage: React.FC = () => {
                             )}
                         </div>
                         {displayProfile ? (
-                            <p
-                                className="max-w-full truncate text-[15px] text-[#405168] dark:text-[#8798B0] leading-[20px]"
-                                title={displayProfile?.handle || ''}
-                            >
-                                {formatHandleText(displayProfile?.handle)}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 max-w-full min-w-0 text-[15px] text-[#405168] dark:text-[#8798B0] leading-[20px]">
+                                <span
+                                    className="max-w-full truncate"
+                                    title={displayProfile?.handle || ''}
+                                >
+                                    {formatHandleText(displayProfile?.handle)}
+                                </span>
+                                {displayProfile?.pronouns && (
+                                    <span
+                                        className="flex-shrink-0 text-[#667B99] dark:text-[#8798B0]"
+                                        data-testid="profilePronouns"
+                                    >
+                                        · {displayProfile.pronouns}
+                                    </span>
+                                )}
+                            </div>
                         ) : (
                             <Skeleton variant="text" width={120} height={20} className="mt-1" />
                         )}

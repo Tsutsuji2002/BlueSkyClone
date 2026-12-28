@@ -18,6 +18,14 @@ import { readFileAsDataUrl } from '../utils/imageCrop';
 import { AccountManager } from '../utils/accountManager';
 import { ProfileLink } from '../types';
 import { MAX_PROFILE_LINKS, MAX_PROFILE_LINK_TITLE_LENGTH, normalizeSafeHttpUrl } from '../utils/profileLinks';
+import {
+    MAX_PRONOUNS_BYTES,
+    MAX_PRONOUNS_GRAPHEMES,
+    PRONOUN_PRESETS,
+    isPronounPresetActive,
+    togglePronounPreset,
+    validatePronouns,
+} from '../utils/pronouns';
 
 type CropTarget = 'cover' | 'avatar';
 
@@ -36,6 +44,7 @@ const EditProfileModal: React.FC = () => {
     const [updateProfileMutation, { isLoading: isMutationSaving }] = useUpdateProfileMutation();
 
     const [displayName, setDisplayName] = useState('');
+    const [pronouns, setPronouns] = useState('');
     const [description, setDescription] = useState('');
     const [profileLinks, setProfileLinks] = useState<ProfileLink[]>([]);
     const [coverImage, setCoverImage] = useState('');
@@ -50,6 +59,7 @@ const EditProfileModal: React.FC = () => {
     useEffect(() => {
         if (editProfile && currentUser) {
             setDisplayName(currentUser.displayName || '');
+            setPronouns(currentUser.pronouns || '');
             setDescription(currentUser.bio || '');
             setProfileLinks(
                 Array.isArray(currentUser.profileLinks)
@@ -208,8 +218,24 @@ const EditProfileModal: React.FC = () => {
             });
         }
 
+        const pronounsCheck = validatePronouns(pronouns);
+        if (!pronounsCheck.valid) {
+            dispatch(
+                showToast({
+                    message: t('profile.pronouns_too_long', {
+                        max: MAX_PRONOUNS_GRAPHEMES,
+                        maxBytes: MAX_PRONOUNS_BYTES,
+                        defaultValue: `Pronouns must be ${MAX_PRONOUNS_GRAPHEMES} characters or fewer (and under ${MAX_PRONOUNS_BYTES} bytes).`,
+                    }),
+                    type: 'error',
+                })
+            );
+            return;
+        }
+
         const formData = new FormData();
         formData.append('DisplayName', displayName);
+        formData.append('Pronouns', pronounsCheck.value);
         formData.append('Bio', description);
         formData.append('ProfileLinksJson', JSON.stringify(cleanedLinks));
 
@@ -251,6 +277,7 @@ const EditProfileModal: React.FC = () => {
                 avatarUrl: fullAvatarUrl,
                 avatar: fullAvatarUrl,
                 coverImage: fullCoverUrl,
+                pronouns: updatedUser.pronouns ?? (pronounsCheck.value || undefined),
                 profileLinks: updatedUser.profileLinks ?? cleanedLinks,
             }));
             
@@ -260,6 +287,7 @@ const EditProfileModal: React.FC = () => {
             if (currentUser) {
                 const authorUpdates = {
                     displayName: updatedUser.displayName,
+                    pronouns: updatedUser.pronouns ?? (pronounsCheck.value || undefined),
                     avatarUrl: fullAvatarUrl,
                     avatar: fullAvatarUrl,
                     coverImage: fullCoverUrl,
@@ -413,6 +441,77 @@ const EditProfileModal: React.FC = () => {
                                 placeholder={t('profile.display_name')}
                             />
                         </div>
+
+                        {(() => {
+                            const pCheck = validatePronouns(pronouns);
+                            return (
+                                <div>
+                                    <div className="flex items-center justify-between mb-[6px]">
+                                        <label className="block text-[13px] font-bold text-gray-500 dark:text-dark-text-secondary">
+                                            {t('profile.pronouns', 'Pronouns')}
+                                        </label>
+                                        <span
+                                            className={`text-[12px] ${
+                                                !pCheck.valid
+                                                    ? 'text-red-500 font-semibold'
+                                                    : 'text-gray-400 dark:text-dark-text-secondary'
+                                            }`}
+                                        >
+                                            {pCheck.graphemes} / {MAX_PRONOUNS_GRAPHEMES}
+                                        </span>
+                                    </div>
+                                    <input
+                                        type="text"
+                                        value={pronouns}
+                                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setPronouns(e.target.value)}
+                                        className={`w-full px-3 py-2.5 bg-gray-50 dark:bg-dark-surface rounded-lg border focus:ring-1 outline-none text-gray-900 dark:text-dark-text text-[15px] transition-all ${
+                                            !pCheck.valid
+                                                ? 'border-red-400 focus:border-red-500 focus:ring-red-500'
+                                                : 'border-gray-200 dark:border-dark-border focus:border-primary-500 focus:ring-primary-500'
+                                        }`}
+                                        placeholder={t('profile.pronouns_placeholder', 'e.g. she/her, he/him, they/them')}
+                                    />
+                                    <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                                        {PRONOUN_PRESETS.map((preset) => {
+                                            const active = isPronounPresetActive(pronouns, preset);
+                                            return (
+                                                <button
+                                                    key={preset}
+                                                    type="button"
+                                                    onClick={() => setPronouns((prev) => togglePronounPreset(prev, preset))}
+                                                    aria-pressed={active}
+                                                    className={`px-3 py-1 rounded-full text-[13px] font-medium transition-colors cursor-pointer ${
+                                                        active
+                                                            ? 'bg-primary-500 text-white hover:bg-primary-600'
+                                                            : 'bg-[#eff2f6] dark:bg-dark-surface text-[#405168] dark:text-dark-text hover:bg-[#e4e7eb] dark:hover:bg-dark-hover'
+                                                    }`}
+                                                >
+                                                    {preset}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                    <p
+                                        className={`text-[12px] mt-1.5 ${
+                                            !pCheck.valid
+                                                ? 'text-red-500'
+                                                : 'text-gray-500 dark:text-dark-text-secondary'
+                                        }`}
+                                    >
+                                        {!pCheck.valid
+                                            ? t('profile.pronouns_too_long', {
+                                                  max: MAX_PRONOUNS_GRAPHEMES,
+                                                  maxBytes: MAX_PRONOUNS_BYTES,
+                                                  defaultValue: `Pronouns must be ${MAX_PRONOUNS_GRAPHEMES} characters or fewer (and under ${MAX_PRONOUNS_BYTES} bytes).`,
+                                              })
+                                            : t('profile.pronouns_hint', {
+                                                  max: MAX_PRONOUNS_GRAPHEMES,
+                                                  defaultValue: `Choose suggestions or enter your own (up to ${MAX_PRONOUNS_GRAPHEMES} characters).`,
+                                              })}
+                                    </p>
+                                </div>
+                            );
+                        })()}
 
                         <div>
                             <label className="block text-[13px] font-bold text-gray-500 dark:text-dark-text-secondary mb-[6px]">

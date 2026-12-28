@@ -1080,7 +1080,13 @@ namespace BSkyClone.Migrations
                         .HasColumnType("nvarchar(20)");
 
                     b.Property<string>("Uri")
+                        .HasMaxLength(450)
                         .HasColumnType("nvarchar(450)");
+
+                    b.Property<int>("ViewCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
 
                     b.HasKey("Id")
                         .HasName("PK__Posts__3214EC07CB992B89");
@@ -1495,6 +1501,10 @@ namespace BSkyClone.Migrations
                         .HasColumnType("int")
                         .HasDefaultValue(0);
 
+                    b.Property<string>("Pronouns")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<string>("RepoCommit")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
@@ -1690,6 +1700,11 @@ namespace BSkyClone.Migrations
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
 
+                    b.Property<bool?>("EnablePostViewCounts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
                     b.Property<bool?>("EnableTreeView")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
@@ -1770,6 +1785,9 @@ namespace BSkyClone.Migrations
                         .HasDefaultValue(false);
 
                     b.Property<string>("NonSexualNudityFilter")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("NotificationPreferencesJson")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<bool?>("NotifyActivity")

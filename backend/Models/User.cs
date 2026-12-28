@@ -31,6 +31,8 @@ public partial class User
 
     public string? DisplayName { get; set; }
 
+    public string? Pronouns { get; set; }
+
     public string? AvatarUrl { get; set; }
 
     public string? CoverImageUrl { get; set; }

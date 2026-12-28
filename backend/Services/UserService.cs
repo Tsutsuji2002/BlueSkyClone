@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using System.Text;
+using System.Globalization;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.IO;
@@ -149,6 +150,11 @@ public class UserService : IUserService
 
         ApplyProfileTextField(profileRecord, "displayName", request.DisplayName, value => user.DisplayName = value);
         ApplyProfileTextField(profileRecord, "description", request.Bio, value => user.Bio = value);
+        if (request.Pronouns != null)
+        {
+            var validatedPronouns = NormalizeAndValidatePronouns(request.Pronouns);
+            ApplyProfileTextField(profileRecord, "pronouns", validatedPronouns ?? string.Empty, value => user.Pronouns = value);
+        }
 
         if (request.RemoveAvatar)
         {
@@ -197,13 +203,13 @@ public class UserService : IUserService
         // Invalidate cached profile views for this user so updated links/bio appear immediately
         if (!string.IsNullOrWhiteSpace(user.Handle))
         {
-            await _cacheService.RemoveAsync($"remote_profile_v4:{user.Handle}:{user.Id}");
-            await _cacheService.RemoveAsync($"remote_profile_v4:{user.Handle}:{Guid.Empty}");
+            await _cacheService.RemoveAsync($"remote_profile_v5:{user.Handle}:{user.Id}");
+            await _cacheService.RemoveAsync($"remote_profile_v5:{user.Handle}:{Guid.Empty}");
         }
         if (!string.IsNullOrWhiteSpace(user.Did))
         {
-            await _cacheService.RemoveAsync($"remote_profile_v4:{user.Did}:{user.Id}");
-            await _cacheService.RemoveAsync($"remote_profile_v4:{user.Did}:{Guid.Empty}");
+            await _cacheService.RemoveAsync($"remote_profile_v5:{user.Did}:{user.Id}");
+            await _cacheService.RemoveAsync($"remote_profile_v5:{user.Did}:{Guid.Empty}");
         }
         
         return user;
@@ -478,6 +484,29 @@ public class UserService : IUserService
                 _logger.LogDebug(ex, "Non-fatal cleanup failure for old profile link record {Uri}", uri);
             }
         }
+    }
+
+    private static string? NormalizeAndValidatePronouns(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var trimmed = raw.Trim();
+        var graphemes = new StringInfo(trimmed).LengthInTextElements;
+        if (graphemes > 20)
+        {
+            throw new Exception("Pronouns must be 20 characters or fewer.");
+        }
+
+        var byteCount = Encoding.UTF8.GetByteCount(trimmed);
+        if (byteCount > 200)
+        {
+            throw new Exception("Pronouns must be 200 UTF-8 bytes or fewer.");
+        }
+
+        return trimmed;
     }
 
     private static void ApplyProfileTextField(JsonObject profileRecord, string fieldName, string? incomingValue, Action<string?> updateLocal)
@@ -1499,7 +1528,7 @@ public class UserService : IUserService
 
         // [PHASE 4 FIX] Use a viewer-aware cache key to prevent relationship status dropout.
         // We also increment the version (v3) to ensure we don't pick up old, broken global cache entries.
-        var cacheKey = $"remote_profile_v4:{identifier}:{viewerId ?? Guid.Empty}";
+        var cacheKey = $"remote_profile_v5:{identifier}:{viewerId ?? Guid.Empty}";
         var cached = await _cacheService.GetAsync<ResolvedProfileResultDto>(cacheKey);
         if (cached != null) return (cached.User, cached.Status);
 
@@ -1635,6 +1664,7 @@ public class UserService : IUserService
 
                             user.Handle = profileHandle;
                             user.DisplayName = transientUser.DisplayName;
+                            user.Pronouns = transientUser.Pronouns;
                             user.AvatarUrl = transientUser.AvatarUrl;
                             user.CoverImageUrl = transientUser.CoverImageUrl;
                             user.Bio = transientUser.Bio;
@@ -2196,6 +2226,8 @@ public class UserService : IUserService
     {
         var handle = actorEntry.TryGetProperty("handle", out var handleProp) ? handleProp.GetString() : user.Handle;
         var displayName = actorEntry.TryGetProperty("displayName", out var displayNameProp) ? displayNameProp.GetString() : user.DisplayName;
+        var hasPronouns = actorEntry.TryGetProperty("pronouns", out var pronounsProp);
+        var pronouns = hasPronouns ? pronounsProp.GetString() : user.Pronouns;
         var avatar = actorEntry.TryGetProperty("avatar", out var avatarProp) ? avatarProp.GetString() : user.AvatarUrl;
         var description = actorEntry.TryGetProperty("description", out var descriptionProp) ? descriptionProp.GetString() : user.Bio;
         var followersCount = TryGetActorCount(actorEntry, "followersCount") ?? user.FollowersCount;
@@ -2233,6 +2265,7 @@ public class UserService : IUserService
             IsBlockedBy = status?.IsBlockedBy,
             IsMuted = status?.IsMuted,
             BlockingReference = status?.BlockingReference,
+            Pronouns = pronouns,
         };
     }
 
@@ -2241,6 +2274,7 @@ public class UserService : IUserService
         var did = actorEntry.TryGetProperty("did", out var didProp) ? didProp.GetString() : null;
         var handle = actorEntry.TryGetProperty("handle", out var handleProp) ? handleProp.GetString() : null;
         var displayName = actorEntry.TryGetProperty("displayName", out var displayNameProp) ? displayNameProp.GetString() : null;
+        var pronouns = actorEntry.TryGetProperty("pronouns", out var pronounsProp) ? pronounsProp.GetString() : null;
         var avatar = actorEntry.TryGetProperty("avatar", out var avatarProp) ? avatarProp.GetString() : null;
         var description = actorEntry.TryGetProperty("description", out var descriptionProp) ? descriptionProp.GetString() : null;
         var followersCount = TryGetActorCount(actorEntry, "followersCount");
@@ -2277,6 +2311,7 @@ public class UserService : IUserService
             IsBlockedBy = status?.IsBlockedBy,
             IsMuted = status?.IsMuted,
             BlockingReference = status?.BlockingReference,
+            Pronouns = pronouns,
         };
     }
 
@@ -2578,6 +2613,10 @@ public class UserService : IUserService
         }
 
         user.DisplayName = displayName;
+        if (actorData.TryGetProperty("pronouns", out var pronounsPropSync))
+        {
+            user.Pronouns = pronounsPropSync.GetString();
+        }
         user.AvatarUrl = avatar;
         user.Bio = description;
         if (actorData.TryGetProperty("followersCount", out var followersCountProp) && followersCountProp.TryGetInt32(out var followersCount))
@@ -2694,6 +2733,7 @@ public class UserService : IUserService
             Handle = profileHandle,
             Username = profileHandle?.Split('.')[0] ?? did,
             DisplayName = root.TryGetProperty("displayName", out var dn0) ? dn0.GetString() : null,
+            Pronouns = root.TryGetProperty("pronouns", out var pr0) ? pr0.GetString() : null,
             AvatarUrl = root.TryGetProperty("avatar", out var av0) ? av0.GetString() : null,
             CoverImageUrl = root.TryGetProperty("banner", out var bn0) ? bn0.GetString() : null,
             Bio = root.TryGetProperty("description", out var ds0) ? ds0.GetString() : null,
