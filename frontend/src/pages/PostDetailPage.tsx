@@ -15,7 +15,7 @@ import {
     useUnmuteThreadMutation
 } from '../redux/api/postApi';
 import { useUpdateSettingsMutation } from '../redux/api/authApi';
-import { openReply, openMobileMenu, openEditPost, openReport, openQuote, openAuthWall, openMutedWords } from '../redux/slices/modalsSlice';
+import { openReply, openMobileMenu, openEditPost, openReport, openQuote, openAuthWall, openMutedWords, openSharePostImage } from '../redux/slices/modalsSlice';
 import Avatar from '../components/common/Avatar';
 import UserHoverCard from '../components/common/UserHoverCard';
 import IconButton from '../components/common/IconButton';
@@ -42,6 +42,7 @@ import {
     FiLink,
     FiSend,
     FiCode,
+    FiImage,
     FiHelpCircle,
     FiType,
     FiSmile,
@@ -615,6 +616,12 @@ const PostDetailPage: React.FC = () => {
             icon: <FiSend />,
             onClick: () => openShareModal(post),
         }] : []),
+        {
+            id: 'share-image',
+            label: t('post.share_as_image', 'Share as image'),
+            icon: <FiImage />,
+            onClick: () => dispatch(openSharePostImage(post)),
+        },
         {
             id: 'embed-post',
             label: t('post.embed_post'),

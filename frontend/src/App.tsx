@@ -12,6 +12,7 @@ import ReplyModal from './modals/ReplyModal';
 import EditProfileModal from './modals/EditProfileModal';
 import ImageViewerModal from './modals/ImageViewerModal';
 import SharePostModal from './modals/SharePostModal';
+import SharePostImageModal from './modals/SharePostImageModal';
 import ReportModal from './modals/ReportModal';
 import AuthWallModal from './modals/AuthWallModal';
 import AddToListModal from './components/modals/AddToListModal';
@@ -523,6 +524,7 @@ const AppContent: React.FC = () => {
       <EditProfileModal />
       <ImageViewerModal />
       <SharePostModal />
+      <SharePostImageModal />
       <ReportModal />
       <AuthWallModal />
       <AddToListModal />

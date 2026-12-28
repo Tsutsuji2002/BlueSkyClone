@@ -31,6 +31,10 @@ interface ExtendedModalsState extends ModalsState {
         isOpen: boolean;
         initialWord?: string;
     };
+    sharePostImage: {
+        isOpen: boolean;
+        post: Post | null;
+    };
 }
 
 const initialState: ExtendedModalsState = {
@@ -87,6 +91,10 @@ const initialState: ExtendedModalsState = {
     mutedWords: {
         isOpen: false,
         initialWord: undefined,
+    },
+    sharePostImage: {
+        isOpen: false,
+        post: null,
     },
 };
 
@@ -171,6 +179,10 @@ const modalsSlice = createSlice({
         },
         closeSharePost: (state) => {
             state.sharePost = {
+                isOpen: false,
+                post: null,
+            };
+            state.sharePostImage = {
                 isOpen: false,
                 post: null,
             };
@@ -260,6 +272,18 @@ const modalsSlice = createSlice({
                 initialWord: undefined,
             };
         },
+        openSharePostImage: (state, action: PayloadAction<Post>) => {
+            state.sharePostImage = {
+                isOpen: true,
+                post: action.payload,
+            };
+        },
+        closeSharePostImage: (state) => {
+            state.sharePostImage = {
+                isOpen: false,
+                post: null,
+            };
+        },
         closeAllModals: (state) => {
             state.createPost = { isOpen: false };
             state.editProfile = false;
@@ -280,6 +304,10 @@ const modalsSlice = createSlice({
             };
             state.mobileMenu = false;
             state.sharePost = {
+                isOpen: false,
+                post: null,
+            };
+            state.sharePostImage = {
                 isOpen: false,
                 post: null,
             };
@@ -323,6 +351,8 @@ export const {
     closeMobileMenu,
     openSharePost,
     closeSharePost,
+    openSharePostImage,
+    closeSharePostImage,
     openEditPost,
     closeEditPost,
     openQuote,

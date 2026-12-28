@@ -432,6 +432,18 @@
         "post_view_counts_title": "Private post view counts",
         "post_view_counts_desc": "Show view counts on your own posts inside thread details. Only you can see them."
     },
+    "share_image": {
+        "title": "Share as image",
+        "day": "Day",
+        "night": "Night",
+        "copy": "Copy image",
+        "download": "Download",
+        "share": "Share",
+        "copied": "Image copied to clipboard",
+        "copy_failed": "Could not export image",
+        "downloaded": "Image downloaded",
+        "rendering": "Rendering preview..."
+    },
     "appearance": {
         "title": "Appearance",
         "color_mode": "Color Mode",
@@ -1043,6 +1055,7 @@
         "copy_link": "Copy link to post",
         "send_via_message": "Send via message",
         "embed_post": "Embed post",
+        "share_as_image": "Share as image",
         "embed_copied": "Embed code copied to clipboard",
         "link_copied_redirect": "Link copied! Redirecting to messages...",
         "share_post": "Share Post",

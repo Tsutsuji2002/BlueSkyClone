@@ -4,7 +4,7 @@ import { useAppDispatch } from '../../hooks/useAppDispatch';
 import { toggleLike, repostPost, toggleBookmark, pinPost, unpinPost } from '../../redux/slices/postsSlice';
 import LinkPreviewCard from '../common/LinkPreviewCard';
 import { blockUserAsync, muteUserAsync } from '../../redux/slices/userSlice';
-import { openReply, openEditPost, openQuote, openDeleteConfirm, openReport, openAuthWall, openMutedWords } from '../../redux/slices/modalsSlice';
+import { openReply, openEditPost, openQuote, openDeleteConfirm, openReport, openAuthWall, openMutedWords, openSharePostImage } from '../../redux/slices/modalsSlice';
 import { useMuteThreadMutation, useUnmuteThreadMutation } from '../../redux/api/postApi';
 import {
     PostTranslateIcon,
@@ -45,6 +45,7 @@ import {
     FiLink,
     FiSend,
     FiCode,
+    FiImage,
     FiHelpCircle,
     FiType,
     FiSmile,
@@ -355,6 +356,12 @@ const PostCard: React.FC<PostCardProps> = React.memo(({ post: postData, isOwnPos
             icon: <FiSend />,
             onClick: () => openShareModal(post),
         }] : []),
+        {
+            id: 'share-image',
+            label: t('post.share_as_image', 'Share as image'),
+            icon: <FiImage />,
+            onClick: () => dispatch(openSharePostImage(post)),
+        },
         {
             id: 'embed',
             label: t('post.embed_post'),
