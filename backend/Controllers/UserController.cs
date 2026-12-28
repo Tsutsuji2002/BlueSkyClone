@@ -33,6 +33,13 @@ public class UserController : ControllerBase
 
         try
         {
+            // ASP.NET Core binds empty multipart/form-data strings ("") to null.
+            // Preserve explicit empty submissions so users can clear their pronouns.
+            if (request.Pronouns == null && Request.HasFormContentType && Request.Form.ContainsKey("Pronouns"))
+            {
+                request.Pronouns = string.Empty;
+            }
+
             var user = await _userService.UpdateProfileAsync(userId, request);
             
             var userDto = new UserDto(
