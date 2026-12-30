@@ -6,13 +6,15 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 
 import { RootState } from '../redux/store';
-import { followUserAsync, unfollowUserAsync } from '../redux/slices/userSlice';
+import { followUserAsync, unfollowUserAsync, blockUserAsync } from '../redux/slices/userSlice';
 import { updateFollowStatus } from '../redux/slices/suggestionsSlice';
-import { openAuthWall } from '../redux/slices/modalsSlice';
+import { openAuthWall, openReport } from '../redux/slices/modalsSlice';
 import { showToast } from '../redux/slices/toastSlice';
 import { API_BASE_URL } from '../constants';
 import UserHoverCard from '../components/common/UserHoverCard';
 import PostCard from '../components/feed/PostCard';
+import ConfirmModal from '../components/common/ConfirmModal';
+import { useTranslation } from 'react-i18next';
 import { Post } from '../types';
 
 const STREET_PHOTOGRAPHERS_MEMBERS = [
@@ -613,7 +615,24 @@ export const StarterPackDetailPage: React.FC = () => {
     const [searchParams] = useSearchParams();
     const navigate = useNavigate();
     const dispatch = useAppDispatch();
+    const { t } = useTranslation();
     const isAuthenticated = useAppSelector((state: RootState) => state.auth.isAuthenticated);
+    const currentUser = useAppSelector((state: RootState) => state.auth.user);
+    const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+    const [showRemoveSelfConfirm, setShowRemoveSelfConfirm] = useState(false);
+    const moreMenuRef = React.useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        const handleClickOutside = (event: MouseEvent) => {
+            if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+                setIsMoreMenuOpen(false);
+            }
+        };
+        if (isMoreMenuOpen) {
+            document.addEventListener('mousedown', handleClickOutside);
+        }
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, [isMoreMenuOpen]);
 
     useDocumentTitle('Starter Pack');
 
@@ -621,6 +640,11 @@ export const StarterPackDetailPage: React.FC = () => {
     useEffect(() => {
         const rawUri = searchParams.get('uri');
         if (rawUri && !paramHandle) {
+            const match = rawUri.match(/^at:\/\/([^/]+)\/app\.bsky\.graph\.starterpack\/([^/?#]+)/);
+            if (match?.[1] && match?.[2]) {
+                navigate(`/starter-pack/${encodeURIComponent(match[1])}/${encodeURIComponent(match[2])}`, { replace: true });
+                return;
+            }
             let handle = 'lukeknox.me';
             let rkey = '3laxjbn5cni7u';
             if (rawUri.includes('lukeknox')) {
@@ -933,6 +957,109 @@ export const StarterPackDetailPage: React.FC = () => {
         }
     };
 
+    const currentUserDid = currentUser?.did?.toLowerCase() || '';
+    const currentUserHandle = currentUser?.handle?.toLowerCase() || '';
+    const creatorDid = creator?.did?.toLowerCase() || '';
+    const creatorHandle = creator?.handle?.toLowerCase() || '';
+    const isCreator = Boolean(
+        isAuthenticated &&
+        ((currentUserDid && creatorDid && currentUserDid === creatorDid) ||
+         (currentUserHandle && creatorHandle && currentUserHandle === creatorHandle))
+    );
+    const activeMembersList = liveMembers.length > 0 ? liveMembers : members;
+    const isMemberOfPack = Boolean(
+        isAuthenticated &&
+        !isCreator &&
+        activeMembersList.some((item: any) => {
+            const subject = item.subject || item;
+            const mDid = (subject?.did || '').toLowerCase();
+            const mHandle = (subject?.handle || '').toLowerCase();
+            return (currentUserDid && mDid === currentUserDid) || (currentUserHandle && mHandle === currentUserHandle);
+        })
+    );
+
+    const getShareUrl = () => {
+        const uri = starterPack?.uri || '';
+        const match = uri.match(/^at:\/\/([^/]+)\/app\.bsky\.graph\.starterpack\/([^/?#]+)/);
+        const rkey = paramRkey || match?.[2];
+        const actor = creator?.handle || paramHandle || match?.[1];
+        if (actor && rkey) {
+            return `${window.location.origin}/starter-pack/${encodeURIComponent(actor)}/${encodeURIComponent(rkey)}`;
+        }
+        return window.location.href;
+    };
+
+    const handleCopyPackLink = async () => {
+        setIsMoreMenuOpen(false);
+        const url = getShareUrl();
+        try {
+            await navigator.clipboard.writeText(url);
+            dispatch(showToast({ message: t('starter_pack.link_copied', 'Starter pack link copied'), type: 'success' }));
+        } catch {
+            dispatch(showToast({ message: url, type: 'info' }));
+        }
+    };
+
+    const handleSharePack = async () => {
+        setIsMoreMenuOpen(false);
+        const url = getShareUrl();
+        if (navigator.share) {
+            try {
+                await navigator.share({
+                    title: record?.name || 'Starter Pack',
+                    text: record?.description || `Check out this starter pack by @${creator?.handle || 'unknown'}`,
+                    url,
+                });
+                return;
+            } catch {
+                // Fall back to clipboard if user dismissed or browser declined share
+            }
+        }
+        await handleCopyPackLink();
+    };
+
+    const handleReportPack = () => {
+        setIsMoreMenuOpen(false);
+        dispatch(openReport({
+            uri: starterPack?.uri,
+            cid: starterPack?.cid,
+            did: creator?.did,
+            type: 'starterpack',
+        }));
+    };
+
+    const handleConfirmRemoveSelf = async () => {
+        setShowRemoveSelfConfirm(false);
+        const target = creator?.did || creator?.handle;
+        if (!target) {
+            dispatch(showToast({ message: 'Unable to identify starter pack creator', type: 'error' }));
+            return;
+        }
+        try {
+            await dispatch(blockUserAsync(target)).unwrap();
+            setLiveMembers((prev) =>
+                prev.filter((item: any) => {
+                    const subject = item.subject || item;
+                    const mDid = (subject?.did || '').toLowerCase();
+                    const mHandle = (subject?.handle || '').toLowerCase();
+                    return !(
+                        (currentUserDid && mDid === currentUserDid) ||
+                        (currentUserHandle && mHandle === currentUserHandle)
+                    );
+                })
+            );
+            dispatch(showToast({
+                message: t('starter_pack.removed_success', 'Blocked creator and removed you from this starter pack'),
+                type: 'success',
+            }));
+        } catch (err: any) {
+            dispatch(showToast({
+                message: typeof err === 'string' ? err : err?.message || 'Failed to block creator',
+                type: 'error',
+            }));
+        }
+    };
+
     if (!isAuthenticated) {
         const previewList = (liveMembers.length > 0 ? liveMembers : (members.length > 0 ? members : COMEDY_MEMBERS_FULL)).slice(0, 8);
         const totalCount = starterPack?.list?.listItemCount || (liveMembers.length > 0 ? liveMembers.length : (members.length > 0 ? members.length : COMEDY_MEMBERS_FULL.length)) || 80;
@@ -1094,16 +1221,63 @@ export const StarterPackDetailPage: React.FC = () => {
                     >
                         {isFollowingAll ? 'Following...' : 'Follow all'}
                     </button>
-                    <button
-                        className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-                        aria-label="More options"
-                    >
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                            <circle cx="5" cy="12" r="2" />
-                            <circle cx="12" cy="12" r="2" />
-                            <circle cx="19" cy="12" r="2" />
-                        </svg>
-                    </button>
+                    <div className="relative" ref={moreMenuRef}>
+                        <button
+                            type="button"
+                            onClick={() => setIsMoreMenuOpen((prev) => !prev)}
+                            className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                            aria-label="More options"
+                            aria-expanded={isMoreMenuOpen}
+                        >
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                                <circle cx="5" cy="12" r="2" />
+                                <circle cx="12" cy="12" r="2" />
+                                <circle cx="19" cy="12" r="2" />
+                            </svg>
+                        </button>
+
+                        {isMoreMenuOpen && (
+                            <div className="absolute right-0 mt-1.5 w-64 rounded-xl border border-[#DCE2EA] dark:border-dark-border bg-white dark:bg-dark-surface shadow-xl z-40 py-1.5 overflow-hidden">
+                                <button
+                                    type="button"
+                                    onClick={handleCopyPackLink}
+                                    className="w-full px-4 py-2.5 text-left text-[14px] font-medium text-gray-900 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                                >
+                                    {t('starter_pack.copy_link', 'Copy link')}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleSharePack}
+                                    className="w-full px-4 py-2.5 text-left text-[14px] font-medium text-gray-900 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                                >
+                                    {t('starter_pack.share', 'Share')}
+                                </button>
+                                {isMemberOfPack && (
+                                    <>
+                                        <div className="my-1 border-t border-[#DCE2EA] dark:border-dark-border" />
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setIsMoreMenuOpen(false);
+                                                setShowRemoveSelfConfirm(true);
+                                            }}
+                                            className="w-full px-4 py-2.5 text-left text-[14px] font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors cursor-pointer"
+                                        >
+                                            {t('starter_pack.remove_me', 'Remove me from this starter pack')}
+                                        </button>
+                                    </>
+                                )}
+                                <div className="my-1 border-t border-[#DCE2EA] dark:border-dark-border" />
+                                <button
+                                    type="button"
+                                    onClick={handleReportPack}
+                                    className="w-full px-4 py-2.5 text-left text-[14px] font-medium text-gray-900 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                                >
+                                    {t('starter_pack.report', 'Report starter pack')}
+                                </button>
+                            </div>
+                        )}
+                    </div>
                 </div>
             </div>
 
@@ -1235,6 +1409,19 @@ export const StarterPackDetailPage: React.FC = () => {
             )}
 
 
+
+            <ConfirmModal
+                isOpen={showRemoveSelfConfirm}
+                onClose={() => setShowRemoveSelfConfirm(false)}
+                onConfirm={handleConfirmRemoveSelf}
+                title={t('starter_pack.remove_me_title', 'Remove yourself from this starter pack?')}
+                message={t('starter_pack.remove_me_desc', {
+                    handle: creator?.handle || 'creator',
+                    defaultValue: `On Bluesky, removing yourself from someone else's starter pack works by blocking @${creator?.handle || 'creator'}. You will stay removed from their starter packs and lists while they remain blocked; unblocking them will add you back.`,
+                })}
+                confirmLabel={t('starter_pack.remove_me_confirm', 'Block & remove me')}
+                variant="danger"
+            />
 
         </div>
     );

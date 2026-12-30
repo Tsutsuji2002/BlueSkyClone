@@ -978,7 +978,20 @@
         "latest": "Latest",
         "people": "People",
         "search_for": "Search for",
-        "clear_filters": "Clear filters and try again"
+        "clear_filters": "Clear filters and try again",
+        "starter_packs": "Starter packs",
+        "load_more": "Load more"
+    },
+    "starter_pack": {
+        "copy_link": "Copy link",
+        "share": "Share",
+        "report": "Report starter pack",
+        "remove_me": "Remove me from this starter pack",
+        "remove_me_title": "Remove yourself from this starter pack?",
+        "remove_me_desc": "On Bluesky, removing yourself from someone else's starter pack works by blocking @{{handle}}. You will stay removed from their starter packs and lists while they remain blocked; unblocking them will add you back.",
+        "remove_me_confirm": "Block & remove me",
+        "removed_success": "Blocked creator and removed you from this starter pack",
+        "link_copied": "Starter pack link copied"
     },
     "common": {
         "app_name": "Bluesky",

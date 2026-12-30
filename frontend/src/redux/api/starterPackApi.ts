@@ -23,6 +23,7 @@ export interface StarterPackView {
         handle: string;
         displayName?: string;
         avatar?: string;
+        description?: string;
     };
     list?: {
         uri: string;
@@ -32,6 +33,7 @@ export interface StarterPackView {
         avatar?: string;
         listItemCount?: number;
     };
+    itemCount?: number;
     listItemsSample?: Array<{
         uri: string;
         subject: {
@@ -65,6 +67,11 @@ export interface GetActorStarterPacksResponse {
 
 export interface GetStarterPackResponse {
     starterPack: StarterPackView;
+}
+
+export interface SearchStarterPacksResponse {
+    starterPacks: StarterPackView[];
+    cursor?: string;
 }
 
 export const starterPackApi = createApi({
@@ -111,6 +118,13 @@ export const starterPackApi = createApi({
         getSuggestedStarterPacks: builder.query<{ starterPacks: StarterPackView[] }, { limit?: number }>({
             query: ({ limit = 10 }) => `/suggested?limit=${limit}`,
         }),
+        searchStarterPacks: builder.query<SearchStarterPacksResponse, { q: string; limit?: number; cursor?: string }>({
+            query: ({ q, limit = 25, cursor }) => {
+                let url = `/search?q=${encodeURIComponent(q)}&limit=${limit}`;
+                if (cursor) url += `&cursor=${encodeURIComponent(cursor)}`;
+                return url;
+            },
+        }),
     }),
 });
 
@@ -123,6 +137,8 @@ export const {
     useGetListMembersQuery,
     useLazyGetListMembersQuery,
     useGetSuggestedStarterPacksQuery,
+    useSearchStarterPacksQuery,
+    useLazySearchStarterPacksQuery,
 } = starterPackApi;
 
 

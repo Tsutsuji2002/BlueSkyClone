@@ -365,6 +365,81 @@ public class StarterPackController : ControllerBase
 
         return Content(response.Content, "application/json");
     }
+
+    /// <summary>
+    /// Searches starter packs across Bluesky using ATProto app.bsky.graph.searchStarterPacks.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpGet("search")]
+    public async Task<IActionResult> SearchStarterPacks([FromQuery] string q, [FromQuery] int limit = 25, [FromQuery] string? cursor = null)
+    {
+        if (string.IsNullOrWhiteSpace(q))
+        {
+            return BadRequest(new { message = "q parameter is required" });
+        }
+
+        int clampedLimit = Math.Clamp(limit, 1, 100);
+        var userIdStr = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        string? token = null;
+
+        if (!string.IsNullOrEmpty(userIdStr) && Guid.TryParse(userIdStr, out var userId))
+        {
+            token = await _userService.GetOrRefreshBlueskyTokenAsync(userId);
+        }
+
+        if (string.IsNullOrEmpty(token))
+        {
+            token = ExtractBearerToken();
+        }
+
+        var queryParams = new List<KeyValuePair<string, string?>>
+        {
+            new KeyValuePair<string, string?>("q", q.Trim()),
+            new KeyValuePair<string, string?>("limit", clampedLimit.ToString())
+        };
+
+        if (!string.IsNullOrWhiteSpace(cursor))
+        {
+            queryParams.Add(new KeyValuePair<string, string?>("cursor", cursor));
+        }
+
+        var response = await _xrpcProxyService.ProxyRequestAsync(
+            did: "public.api.bsky.app",
+            nsid: "app.bsky.graph.searchStarterPacks",
+            queryParams: queryParams,
+            token: token,
+            method: "GET"
+        );
+
+        if (!response.Success)
+        {
+            response = await _xrpcProxyService.ProxyRequestAsync(
+                did: "https://api.bsky.app",
+                nsid: "app.bsky.graph.searchStarterPacks",
+                queryParams: queryParams,
+                token: token,
+                method: "GET"
+            );
+        }
+
+        if (!response.Success && token != null)
+        {
+            response = await _xrpcProxyService.ProxyRequestAsync(
+                did: "public.api.bsky.app",
+                nsid: "app.bsky.graph.searchStarterPacks",
+                queryParams: queryParams,
+                token: null,
+                method: "GET"
+            );
+        }
+
+        if (!response.Success)
+        {
+            return StatusCode(response.StatusCode, response.Content);
+        }
+
+        return Content(response.Content, "application/json");
+    }
 }
 
 

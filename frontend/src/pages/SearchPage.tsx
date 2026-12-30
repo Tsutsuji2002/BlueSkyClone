@@ -16,6 +16,8 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { openMobileMenu } from '../redux/slices/modalsSlice';
 import { FiMenu } from 'react-icons/fi';
 import SearchFilterModal, { SearchFilterState } from '../components/search/SearchFilterModal';
+import { StarterPackView, useLazySearchStarterPacksQuery } from '../redux/api/starterPackApi';
+import StarterPackCard from '../components/starterpack/StarterPackCard';
 
 const compileSearchArgs = (baseQuery: string, filters: SearchFilterState) => {
     let qParts: string[] = [];
@@ -83,12 +85,24 @@ const SearchPage: React.FC = () => {
     const { searchPostsByTab, searchHasMoreByTab, isLoading: isPostsLoading, searchFetchedByTab: postsFetchedByTab } = useAppSelector((state: RootState) => state.posts);
     const { searchResultsByTab, searchHasMoreByTab: searchUsersHasMoreByTab, searchLoading: isUsersLoading, searchFetchedByTab: usersFetchedByTab } = useAppSelector((state: RootState) => state.user);
 
+    const [triggerSearchStarterPacks] = useLazySearchStarterPacksQuery();
+    const [starterPackResults, setStarterPackResults] = useState<StarterPackView[]>([]);
+    const [starterPackCursor, setStarterPackCursor] = useState<string | undefined>(undefined);
+    const [starterPackHasMore, setStarterPackHasMore] = useState(false);
+    const [starterPackFetched, setStarterPackFetched] = useState(false);
+    const [starterPackLoading, setStarterPackLoading] = useState(false);
+    const [starterPackLoadingMore, setStarterPackLoadingMore] = useState(false);
+
     const [inputValue, setInputValue] = useState(query);
     const [isFilterOpen, setIsFilterOpen] = useState(false);
     const [filters, setFilters] = useState<SearchFilterState>({});
     const limit = 20;
 
-    const isLoading = activeTab === 'people' ? isUsersLoading : isPostsLoading;
+    const isLoading = activeTab === 'people'
+        ? isUsersLoading
+        : activeTab === 'starter-packs'
+            ? starterPackLoading
+            : isPostsLoading;
 
     const scrollPositionsRef = React.useRef<Record<string, number>>({});
     const prevActiveTab = React.useRef<string | null>(activeTab);
@@ -115,6 +129,10 @@ const SearchPage: React.FC = () => {
     useEffect(() => {
         dispatch(clearPostSearchResults());
         dispatch(clearUserSearchResults());
+        setStarterPackResults([]);
+        setStarterPackCursor(undefined);
+        setStarterPackHasMore(false);
+        setStarterPackFetched(false);
         scrollPositionsRef.current = {};
         setVisitedTabs(new Set([activeTab]));
         window.scrollTo(0, 0);
@@ -131,6 +149,29 @@ const SearchPage: React.FC = () => {
     useEffect(() => {
         setInputValue(query);
         if (query) {
+            if (activeTab === 'starter-packs') {
+                if (!starterPackFetched && !starterPackLoading) {
+                    setStarterPackLoading(true);
+                    triggerSearchStarterPacks({ q: query, limit: 25 })
+                        .unwrap()
+                        .then((res) => {
+                            setStarterPackResults(res.starterPacks || []);
+                            setStarterPackCursor(res.cursor);
+                            setStarterPackHasMore(!!res.cursor && (res.starterPacks?.length || 0) > 0);
+                            setStarterPackFetched(true);
+                        })
+                        .catch(() => {
+                            setStarterPackResults([]);
+                            setStarterPackHasMore(false);
+                            setStarterPackFetched(true);
+                        })
+                        .finally(() => {
+                            setStarterPackLoading(false);
+                        });
+                }
+                return;
+            }
+
             const isFetched = activeTab === 'people' 
                 ? !!usersFetchedByTab?.[activeTab]
                 : !!postsFetchedByTab?.[activeTab];
@@ -145,7 +186,7 @@ const SearchPage: React.FC = () => {
                 }
             }
         }
-    }, [dispatch, query, activeTab, isLoading, postsFetchedByTab, usersFetchedByTab]);
+    }, [dispatch, query, activeTab, isLoading, postsFetchedByTab, usersFetchedByTab, starterPackFetched, starterPackLoading, triggerSearchStarterPacks]);
 
     const handleSearch = (e: React.FormEvent) => {
         e.preventDefault();
@@ -167,6 +208,29 @@ const SearchPage: React.FC = () => {
 
     const handleLoadMore = () => {
         if (query) {
+            if (activeTab === 'starter-packs') {
+                if (!starterPackCursor || starterPackLoadingMore) return;
+                setStarterPackLoadingMore(true);
+                triggerSearchStarterPacks({ q: query, limit: 25, cursor: starterPackCursor })
+                    .unwrap()
+                    .then((res) => {
+                        const incoming = res.starterPacks || [];
+                        setStarterPackResults((prev) => {
+                            const seen = new Set(prev.map((p) => p.uri));
+                            return [...prev, ...incoming.filter((p) => !seen.has(p.uri))];
+                        });
+                        setStarterPackCursor(res.cursor);
+                        setStarterPackHasMore(!!res.cursor && incoming.length > 0);
+                    })
+                    .catch(() => {
+                        setStarterPackHasMore(false);
+                    })
+                    .finally(() => {
+                        setStarterPackLoadingMore(false);
+                    });
+                return;
+            }
+
             const currentResults = activeTab === 'people' 
                 ? (searchResultsByTab?.[activeTab] || [])
                 : (searchPostsByTab?.[activeTab] || []);
@@ -212,7 +276,8 @@ const SearchPage: React.FC = () => {
         { id: 'top', label: t('search.top', { defaultValue: 'Top' }) },
         { id: 'latest', label: t('search.latest', { defaultValue: 'Latest' }) },
         { id: 'people', label: t('search.people', { defaultValue: 'People' }) },
-        { id: 'media', label: t('search.media', { defaultValue: 'Media' }) }
+        { id: 'media', label: t('search.media', { defaultValue: 'Media' }) },
+        { id: 'starter-packs', label: t('search.starter_packs', { defaultValue: 'Starter packs' }) }
     ];
 
     if (!isAuthenticated) {
@@ -407,14 +472,21 @@ const SearchPage: React.FC = () => {
                     const currentUsers = searchResultsByTab?.[tab.id] || [];
                     const currentHasMore = tab.id === 'people' 
                         ? (searchUsersHasMoreByTab?.[tab.id] ?? false)
-                        : (searchHasMoreByTab?.[tab.id] ?? false);
+                        : tab.id === 'starter-packs'
+                            ? starterPackHasMore
+                            : (searchHasMoreByTab?.[tab.id] ?? false);
 
                     const isTabLoading = isLoading && activeTab === tab.id;
-                    const hasNoResults = !isTabLoading && (tab.id === 'people' ? currentUsers.length === 0 : currentPosts.length === 0);
+                    const currentCount = tab.id === 'people'
+                        ? currentUsers.length
+                        : tab.id === 'starter-packs'
+                            ? starterPackResults.length
+                            : currentPosts.length;
+                    const hasNoResults = !isTabLoading && currentCount === 0;
 
                     return (
                         <div key={tab.id} hidden={activeTab !== tab.id} style={{ display: activeTab === tab.id ? 'block' : 'none' }}>
-                            {(isTabLoading && (tab.id === 'people' ? currentUsers : currentPosts).length === 0) ? (
+                            {(isTabLoading && currentCount === 0) ? (
                                 <div className="flex justify-center py-20">
                                     <LoadingIndicator size="lg" />
                                 </div>
@@ -466,6 +538,30 @@ const SearchPage: React.FC = () => {
                                             </div>
                                         </div>
                                     ))}
+                                </div>
+                            ) : tab.id === 'starter-packs' ? (
+                                <div>
+                                    {starterPackResults.map((pack) => (
+                                        <StarterPackCard
+                                            key={pack.uri}
+                                            starterPack={pack}
+                                            variant="row"
+                                        />
+                                    ))}
+                                    {currentHasMore && (
+                                        <div className="flex justify-center py-6">
+                                            <button
+                                                type="button"
+                                                onClick={handleLoadMore}
+                                                disabled={starterPackLoadingMore}
+                                                className="px-5 py-2 rounded-full bg-[#EFF2F6] hover:bg-[#DCE2EA] dark:bg-dark-surface dark:hover:bg-dark-border text-[14px] font-semibold text-[#232E3E] dark:text-dark-text transition-colors disabled:opacity-50 cursor-pointer"
+                                            >
+                                                {starterPackLoadingMore
+                                                    ? t('common.loading', { defaultValue: 'Loading...' })
+                                                    : t('search.load_more', { defaultValue: 'Load more' })}
+                                            </button>
+                                        </div>
+                                    )}
                                 </div>
                             ) : (
                                 <Feed 
