@@ -7,7 +7,7 @@ import { showToast } from '../redux/slices/toastSlice';
 
 import Button from '../components/common/Button';
 import Avatar from '../components/common/Avatar';
-import { FiX, FiImage, FiSmile, FiChevronRight, FiCheck, FiAlertTriangle } from 'react-icons/fi';
+import { FiX, FiImage, FiSmile, FiChevronRight, FiCheck, FiAlertTriangle, FiPlus } from 'react-icons/fi';
 import { useTranslation } from 'react-i18next';
 import { POST_CHARACTER_LIMIT, ALL_LANGUAGES } from '../constants';
 import { detectLanguage } from '../utils/languageDetector';
@@ -34,6 +34,12 @@ import LanguagePickerModal from '../components/modals/LanguagePickerModal';
 import GifPicker from '../components/common/GifPicker';
 import InvitePreviewCard from '../components/messages/InvitePreviewCard';
 import { consumePendingComposerFiles } from '../utils/composerMedia';
+import {
+    MAX_THREAD_SEGMENTS,
+    appendThreadNumber,
+    formatThreadNumber,
+    getThreadNumberSuffix,
+} from '../utils/threadNumbering';
 
 const CreatePostModal: React.FC = () => {
     const dispatch = useAppDispatch();
@@ -80,6 +86,10 @@ const CreatePostModal: React.FC = () => {
     const [selectedGifUrl, setSelectedGifUrl] = useState<string | null>(null);
     const [labels, setLabels] = useState<string[]>([]);
     const [isLabelDropdownOpen, setIsLabelDropdownOpen] = useState(false);
+
+    // Multi-post thread segments (additional self-replies after the primary post)
+    const [threadSegments, setThreadSegments] = useState<string[]>([]);
+    const [isPublishingThread, setIsPublishingThread] = useState(false);
 
     // Drafts state
     const [isDraftsOpen, setIsDraftsOpen] = useState(false);
@@ -334,7 +344,8 @@ const CreatePostModal: React.FC = () => {
     };
 
     const handleClose = () => {
-        const hasContent = content.trim().length > 0 || images.length > 0 || !!video || !!selectedGifUrl || !!linkPreview || !!loadedDraftQuote;
+        const hasSegmentContent = threadSegments.some(seg => seg.trim().length > 0);
+        const hasContent = content.trim().length > 0 || hasSegmentContent || images.length > 0 || !!video || !!selectedGifUrl || !!linkPreview || !!loadedDraftQuote;
 
         if (hasContent) {
             setShowConfirm(true);
@@ -459,14 +470,30 @@ const CreatePostModal: React.FC = () => {
         setIsDraftsOpen(false);
         setActiveDraftId(null);
         setLoadedDraftQuote(null);
+        setThreadSegments([]);
+        setIsPublishingThread(false);
         setShowConfirm(false);
         consumePendingComposerFiles();
     };
 
     const settings = useAppSelector((state) => state.auth.settings);
+    const enableThreadNumbering = settings?.enableThreadNumbering ?? false;
+
+    const handleAddThreadSegment = () => {
+        if (isEditing || threadSegments.length >= MAX_THREAD_SEGMENTS - 1) return;
+        setThreadSegments((prev) => [...prev, '']);
+    };
+
+    const handleUpdateThreadSegment = (idx: number, value: string) => {
+        setThreadSegments((prev) => prev.map((seg, i) => (i === idx ? value : seg)));
+    };
+
+    const handleRemoveThreadSegment = (idx: number) => {
+        setThreadSegments((prev) => prev.filter((_, i) => i !== idx));
+    };
 
     const handleSubmit = async () => {
-        if (isPostLoading || (!content.trim() && images.length === 0 && !video) || !user) return;
+        if (isPostLoading || isPublishingThread || (!content.trim() && images.length === 0 && !video && !selectedGifUrl) || !user) return;
 
         // Enforce Alt Text
         if (settings?.requireAltText && images.length > 0) {
@@ -476,6 +503,10 @@ const CreatePostModal: React.FC = () => {
                 return;
             }
         }
+
+        const nonEmptyFollowUps = isEditing ? [] : threadSegments.filter(seg => seg.trim().length > 0);
+        const totalThreadPosts = 1 + nonEmptyFollowUps.length;
+        const shouldNumber = !isEditing && totalThreadPosts > 1 && enableThreadNumbering;
 
         try {
             if (isEditing && postToEdit) {
@@ -500,8 +531,14 @@ const CreatePostModal: React.FC = () => {
                 dispatch(showToast({ message: t('post.updated_success', 'Post updated successfully'), type: 'success' }));
             } else {
                 const mediaFiles = images.filter(img => img.file).map(img => img.file as File);
-                await dispatch(createPost({
-                    content,
+                const firstContent = shouldNumber ? appendThreadNumber(content, 1, totalThreadPosts) : content;
+
+                if (nonEmptyFollowUps.length > 0) {
+                    setIsPublishingThread(true);
+                }
+
+                const firstPost = await dispatch(createPost({
+                    content: firstContent,
                     mediaFiles: mediaFiles.length > 0 ? mediaFiles : undefined,
                     videoFile: videoFile || undefined,
                     linkPreview: linkPreview || undefined,
@@ -511,6 +548,50 @@ const CreatePostModal: React.FC = () => {
                     replyRestriction, // Add interaction settings
                     allowQuotes,      // Add interaction settings
                 })).unwrap();
+
+                if (nonEmptyFollowUps.length > 0) {
+                    const rootId = firstPost.uri || firstPost.id;
+                    let prevId = rootId;
+
+                    for (let i = 0; i < nonEmptyFollowUps.length; i++) {
+                        const rawSeg = nonEmptyFollowUps[i];
+                        const segContent = shouldNumber
+                            ? appendThreadNumber(rawSeg, i + 2, totalThreadPosts)
+                            : rawSeg;
+
+                        try {
+                            const createdSeg = await dispatch(createPost({
+                                content: segContent,
+                                replyToPostId: prevId,
+                                rootPostId: rootId,
+                                replyRestriction,
+                                allowQuotes,
+                            })).unwrap();
+                            prevId = createdSeg.uri || createdSeg.id;
+                        } catch {
+                            const remaining = nonEmptyFollowUps.slice(i);
+                            setContent(remaining[0] || '');
+                            setThreadSegments(remaining.slice(1));
+                            setImages([]);
+                            setImageFiles([]);
+                            setVideo(null);
+                            setVideoFile(null);
+                            setSelectedGifUrl(null);
+                            setLinkPreview(null);
+                            setIsPublishingThread(false);
+                            dispatch(showToast({
+                                message: t('post.thread_partial_error', {
+                                    posted: i + 1,
+                                    total: totalThreadPosts,
+                                    defaultValue: `Posted ${i + 1} of ${totalThreadPosts} posts. Remaining segments were kept so you can retry.`,
+                                }),
+                                type: 'error',
+                            }));
+                            return;
+                        }
+                    }
+                }
+
                 if (activeDraftId) {
                     void deleteDraft(activeDraftId);
                 }
@@ -518,6 +599,7 @@ const CreatePostModal: React.FC = () => {
             }
             performClose();
         } catch (error: any) {
+            setIsPublishingThread(false);
             dispatch(showToast({ message: error.message || t('common.failed_to_create'), type: 'error' }));
         }
     };
@@ -640,8 +722,16 @@ const CreatePostModal: React.FC = () => {
 
     if (!isOpen) return null;
 
-    const remainingChars = POST_CHARACTER_LIMIT - content.length;
-    const isOverLimit = remainingChars < 0;
+    const activeThreadCount = isEditing ? 1 : 1 + threadSegments.length;
+    const isThreadMode = !isEditing && threadSegments.length > 0;
+    const firstReservedLen = isThreadMode && enableThreadNumbering ? getThreadNumberSuffix(1, activeThreadCount).length : 0;
+    const remainingChars = POST_CHARACTER_LIMIT - (content.length + firstReservedLen);
+    const hasOverLimitSegment = isThreadMode && threadSegments.some((seg, idx) => {
+        const reserved = enableThreadNumbering ? getThreadNumberSuffix(idx + 2, activeThreadCount).length : 0;
+        return seg.length + reserved > POST_CHARACTER_LIMIT;
+    });
+    const isOverLimit = remainingChars < 0 || hasOverLimitSegment;
+    const isBusyPublishing = isPostLoading || isPublishingThread;
 
     return (
         <>
@@ -700,12 +790,16 @@ const CreatePostModal: React.FC = () => {
                             )}
                             <button
                                 onClick={handleSubmit}
-                                disabled={(!content.trim() && images.length === 0 && !video && !selectedGifUrl) || isOverLimit || isPostLoading}
+                                disabled={(!content.trim() && images.length === 0 && !video && !selectedGifUrl) || isOverLimit || isBusyPublishing}
                                 className="px-[18px] py-[6px] rounded-full text-[14px] font-bold transition-all bg-[#1d9bf0] text-white hover:bg-[#1a8cd8] disabled:opacity-50 disabled:cursor-not-allowed"
                             >
-                                {isPostLoading
+                                {isBusyPublishing
                                     ? (isEditing ? t('common.saving', 'Saving…') : t('common.posting', 'Posting…'))
-                                    : (isEditing ? t('common.save', 'Save') : t('common.post_verb', 'Post'))}
+                                    : isEditing
+                                        ? t('common.save', 'Save')
+                                        : isThreadMode
+                                            ? t('post.post_all', 'Post all')
+                                            : t('common.post_verb', 'Post')}
                             </button>
                         </div>
                     </div>
@@ -923,7 +1017,7 @@ const CreatePostModal: React.FC = () => {
                                 )}
 
                                 {/* Interaction Settings */}
-                                <div className="mt-4 mb-2">
+                                <div className="mt-4 mb-2 flex items-center gap-2 flex-wrap">
                                     <button
                                         onClick={() => setIsInteractionModalOpen(true)}
                                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-bold border border-gray-700 text-gray-300 hover:bg-gray-800 transition-colors"
@@ -932,9 +1026,67 @@ const CreatePostModal: React.FC = () => {
                                         <span>{replyRestriction === 'anyone' && allowQuotes ? t('post.anyone_can_interact', 'Anyone can interact') : t('post.interaction_limited', 'Interaction limited')}</span>
                                         <FiChevronRight size={12} className="ml-0.5 rotate-90 opacity-40" />
                                     </button>
+                                    {isThreadMode && enableThreadNumbering && (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#EFF2F6] dark:bg-dark-bg text-[#405168] dark:text-[#8798B0] text-[12px] font-semibold tabular-nums">
+                                            {formatThreadNumber(1, activeThreadCount)}
+                                        </span>
+                                    )}
                                 </div>
                             </div>
                         </div>
+
+                        {/* Additional Thread Segments */}
+                        {isThreadMode && (
+                            <div className="mt-2 space-y-3">
+                                {threadSegments.map((seg, idx) => {
+                                    const segNumber = idx + 2;
+                                    const reserved = enableThreadNumbering ? getThreadNumberSuffix(segNumber, activeThreadCount).length : 0;
+                                    const segRemaining = POST_CHARACTER_LIMIT - (seg.length + reserved);
+                                    const segOver = segRemaining < 0;
+
+                                    return (
+                                        <div key={idx} className="flex gap-3 relative pt-3 border-t border-gray-200 dark:border-dark-border/70">
+                                            <div className="flex flex-col items-center flex-shrink-0">
+                                                <div className="w-[2px] h-3 -mt-3 mb-1 bg-gray-200 dark:bg-dark-border" />
+                                                <Avatar src={user?.avatar} alt={user?.displayName || 'User'} size="md" />
+                                            </div>
+                                            <div className="flex-1 min-w-0">
+                                                <div className="flex items-center justify-between mb-1">
+                                                    <div className="flex items-center gap-2">
+                                                        {enableThreadNumbering ? (
+                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#EFF2F6] dark:bg-dark-bg text-[#405168] dark:text-[#8798B0] text-[11px] font-semibold tabular-nums">
+                                                                {formatThreadNumber(segNumber, activeThreadCount)}
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-[12px] font-semibold text-gray-400">
+                                                                #{segNumber}
+                                                            </span>
+                                                        )}
+                                                        <span className={cn('text-[12px] tabular-nums', segOver ? 'text-red-500 font-bold' : segRemaining <= 20 ? 'text-yellow-500' : 'text-gray-400')}>
+                                                            {segRemaining}
+                                                        </span>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        aria-label={t('post.remove_thread_post', 'Remove post from thread')}
+                                                        onClick={() => handleRemoveThreadSegment(idx)}
+                                                        className="p-1 rounded-full text-gray-400 hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
+                                                    >
+                                                        <FiX size={16} />
+                                                    </button>
+                                                </div>
+                                                <textarea
+                                                    value={seg}
+                                                    onChange={(e) => handleUpdateThreadSegment(idx, e.target.value)}
+                                                    placeholder={t('post.add_another_post', 'Add another post')}
+                                                    className="w-full min-h-[72px] py-1 text-[17px] bg-transparent border-none resize-none focus:outline-none text-gray-900 dark:text-white placeholder-gray-500"
+                                                />
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
 
                     {/* Footer Toolbar */}
@@ -1045,12 +1197,24 @@ const CreatePostModal: React.FC = () => {
                                     <circle cx="11" cy="11" r="9" fill="none" strokeWidth="2.5" className="stroke-gray-700/50" />
                                     <circle cx="11" cy="11" r="9" fill="none" strokeWidth="2.5"
                                         strokeDasharray={`${2 * Math.PI * 9}`}
-                                        strokeDashoffset={`${2 * Math.PI * 9 * (1 - Math.min(content.length / POST_CHARACTER_LIMIT, 1))}`}
+                                        strokeDashoffset={`${2 * Math.PI * 9 * (1 - Math.min((content.length + firstReservedLen) / POST_CHARACTER_LIMIT, 1))}`}
                                         strokeLinecap="round"
                                         className={cn('transition-all duration-150', isOverLimit ? 'stroke-red-500' : remainingChars <= 20 ? 'stroke-yellow-500' : 'stroke-[#1d9bf0]')}
                                     />
                                 </svg>
                             </div>
+                            {!isEditing && threadSegments.length < MAX_THREAD_SEGMENTS - 1 && (
+                                <button
+                                    type="button"
+                                    aria-label={t('post.add_thread_post', 'Add post to thread')}
+                                    title={t('post.add_thread_post', 'Add post to thread')}
+                                    onClick={handleAddThreadSegment}
+                                    disabled={isBusyPublishing}
+                                    className="w-[24px] h-[24px] ml-1 rounded-full border border-[#1d9bf0] text-[#1d9bf0] hover:bg-[#1d9bf0]/10 flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer flex-shrink-0"
+                                >
+                                    <FiPlus size={14} strokeWidth={2.5} />
+                                </button>
+                            )}
                         </div>
                     </div>
                 </div>

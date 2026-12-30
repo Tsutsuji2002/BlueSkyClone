@@ -195,6 +195,7 @@ export interface UserSettings {
     notificationPreferences?: Record<string, NotificationPreferenceEntry>;
     // Beta features
     enablePostViewCounts?: boolean;
+    enableThreadNumbering?: boolean;
 }
 
 export interface NotificationPreferenceEntry {

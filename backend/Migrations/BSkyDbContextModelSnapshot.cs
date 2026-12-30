@@ -1745,6 +1745,11 @@ namespace BSkyClone.Migrations
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
 
+                    b.Property<bool?>("EnableThreadNumbering")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<bool?>("EnableTreeView")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")

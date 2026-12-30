@@ -99,5 +99,10 @@ public partial class UserSetting
     /// </summary>
     public bool? EnablePostViewCounts { get; set; }
 
+    /// <summary>
+    /// Beta feature flag: show automatic 1/N thread numbering on self-threads and in the thread composer.
+    /// </summary>
+    public bool? EnableThreadNumbering { get; set; }
+
     public virtual User User { get; set; } = null!;
 }

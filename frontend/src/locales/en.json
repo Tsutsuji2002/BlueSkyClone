@@ -431,7 +431,9 @@
     "beta_features": {
         "intro": "Try experimental features before they roll out to everyone. You can turn these off at any time.",
         "post_view_counts_title": "Private post view counts",
-        "post_view_counts_desc": "Show view counts on your own posts inside thread details. Only you can see them."
+        "post_view_counts_desc": "Show view counts on your own posts inside thread details. Only you can see them.",
+        "thread_numbering_title": "Automatic thread numbering",
+        "thread_numbering_desc": "Show 1/N badges on self-threads and automatically number posts when composing threads."
     },
     "share_image": {
         "title": "As image",
@@ -1110,6 +1112,10 @@
         "discard_cancel": "Cancel",
         "preview": "Post Preview",
         "created_success": "Post created successfully",
+        "add_thread_post": "Add post to thread",
+        "remove_thread_post": "Remove post from thread",
+        "post_all": "Post all",
+        "thread_partial_error": "Posted {{posted}} of {{total}} posts. Remaining segments were kept so you can retry.",
         "reply_success": "Reply posted successfully",
         "muted_by_word": "Post hidden by your muted word",
         "show_anyway": "Show anyway",

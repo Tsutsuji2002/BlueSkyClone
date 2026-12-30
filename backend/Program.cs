@@ -482,6 +482,11 @@ BEGIN
     ALTER TABLE [UserSettings] ADD [EnablePostViewCounts] bit NOT NULL DEFAULT 1;
 END
 
+IF COL_LENGTH('UserSettings', 'EnableThreadNumbering') IS NULL
+BEGIN
+    ALTER TABLE [UserSettings] ADD [EnableThreadNumbering] bit NOT NULL DEFAULT 0;
+END
+
 -- Ensure Feeds have IsOfficial (top-priority: referenced by handshake on startup)
 IF COL_LENGTH('Feeds', 'IsOfficial') IS NULL
 BEGIN
@@ -684,6 +689,11 @@ END
 IF COL_LENGTH('UserSettings', 'EnablePostViewCounts') IS NULL
 BEGIN
     ALTER TABLE [UserSettings] ADD [EnablePostViewCounts] bit NOT NULL DEFAULT 1;
+END
+
+IF COL_LENGTH('UserSettings', 'EnableThreadNumbering') IS NULL
+BEGIN
+    ALTER TABLE [UserSettings] ADD [EnableThreadNumbering] bit NOT NULL DEFAULT 0;
 END
 ");
             logger.LogInformation("Verified muted word schema.");

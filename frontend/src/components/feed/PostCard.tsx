@@ -65,6 +65,7 @@ import { BsPatchCheckFill } from 'react-icons/bs';
 import { useTranslation } from 'react-i18next';
 import { formatHandleText } from '../../utils/identity';
 import { canSharePostAsImage } from '../../utils/sharePostImage';
+import { ThreadBadge, formatThreadNumber } from '../../utils/threadNumbering';
 
 interface PostCardProps {
     post: Post;
@@ -77,6 +78,7 @@ interface PostCardProps {
     hasBottomLine?: boolean;
     hideBorder?: boolean;
     indentFactor?: number;
+    threadBadge?: ThreadBadge;
     // Feed interaction signals
     onSeen?: (uri: string) => void;
     feedContext?: string;
@@ -99,7 +101,7 @@ const normalizeLowercaseStrings = (values: unknown[]): string[] => {
         .map((value) => value.toLowerCase());
 };
 
-const PostCard: React.FC<PostCardProps> = React.memo(({ post: postData, isOwnPost: isOwnPostProp, isComment = false, isInListContext = false, onRemoveFromList, hasTopLine, hasBottomLine, hideBorder, indentFactor, onSeen, feedContext }) => {
+const PostCard: React.FC<PostCardProps> = React.memo(({ post: postData, isOwnPost: isOwnPostProp, isComment = false, isInListContext = false, onRemoveFromList, hasTopLine, hasBottomLine, hideBorder, indentFactor, threadBadge, onSeen, feedContext }) => {
     const cardRef = useRef<HTMLDivElement>(null);
     const dispatch = useAppDispatch();
     const navigate = useNavigate();
@@ -711,6 +713,14 @@ const PostCard: React.FC<PostCardProps> = React.memo(({ post: postData, isOwnPos
                                 <span className="text-[15px] text-[#405168] dark:text-[#8798B0] pl-1 whitespace-nowrap shrink-0">
                                     · {formatPostDate(post.createdAt, i18n.language)}
                                 </span>
+                                {threadBadge && threadBadge.total > 1 && (
+                                    <span
+                                        data-testid="threadNumberBadge"
+                                        className="ml-1.5 inline-flex items-center px-1.5 py-[1px] rounded-full bg-[#EFF2F6] dark:bg-dark-surface text-[#405168] dark:text-[#8798B0] text-[11px] font-semibold leading-[14px] tabular-nums shrink-0"
+                                    >
+                                        {formatThreadNumber(threadBadge.index, threadBadge.total)}
+                                    </span>
+                                )}
                             </div>
                         </div>
 

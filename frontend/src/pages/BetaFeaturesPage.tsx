@@ -14,11 +14,16 @@ const BetaFeaturesPage: React.FC = () => {
     const [updateSettings] = useUpdateSettingsMutation();
 
     const enablePostViewCounts = settings?.enablePostViewCounts ?? true;
+    const enableThreadNumbering = settings?.enableThreadNumbering ?? false;
 
     useDocumentTitle(t('settings.beta_features', 'Beta features'));
 
     const handleToggleViewCounts = () => {
         updateSettings({ enablePostViewCounts: !enablePostViewCounts });
+    };
+
+    const handleToggleThreadNumbering = () => {
+        updateSettings({ enableThreadNumbering: !enableThreadNumbering });
     };
 
     return (
@@ -85,6 +90,46 @@ const BetaFeaturesPage: React.FC = () => {
                                     className={cn(
                                         'rounded-full bg-white h-[22px] w-[22px] shadow-sm transition-transform duration-100',
                                         enablePostViewCounts ? 'translate-x-[20px]' : 'translate-x-0'
+                                    )}
+                                />
+                            </span>
+                        </button>
+                    </div>
+
+                    <div className="w-full border-t border-[#DCE2EA] dark:border-dark-border" />
+
+                    <div className="p-4 flex flex-row items-center justify-between gap-4">
+                        <div className="flex flex-col gap-1 min-w-0">
+                            <div className="flex items-center gap-2">
+                                <span className="text-[14px] leading-[18px] tracking-[0.25px] font-semibold text-[#232E3E] dark:text-dark-text">
+                                    {t('beta_features.thread_numbering_title', 'Automatic thread numbering')}
+                                </span>
+                                <span className="text-[11px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-blue-100 text-[#006AFF] dark:bg-blue-900/40">
+                                    Beta
+                                </span>
+                            </div>
+                            <span className="text-[13.1px] leading-[17px] tracking-[0.25px] text-[#405168] dark:text-dark-text-secondary">
+                                {t('beta_features.thread_numbering_desc', 'Show 1/N badges on self-threads and automatically number posts when composing threads.')}
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={enableThreadNumbering}
+                            aria-label="Toggle automatic thread numbering"
+                            onClick={handleToggleThreadNumbering}
+                            className="flex flex-row items-center gap-2 shrink-0 cursor-pointer"
+                        >
+                            <span
+                                className={cn(
+                                    'relative rounded-full h-[28px] w-[48px] p-[3px] flex items-center transition-colors duration-100',
+                                    enableThreadNumbering ? 'bg-[#006AFF]' : 'bg-[#CBD5E1] dark:bg-dark-border'
+                                )}
+                            >
+                                <span
+                                    className={cn(
+                                        'rounded-full bg-white h-[22px] w-[22px] shadow-sm transition-transform duration-100',
+                                        enableThreadNumbering ? 'translate-x-[20px]' : 'translate-x-0'
                                     )}
                                 />
                             </span>

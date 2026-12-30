@@ -132,7 +132,8 @@ function normalizeSettings(raw: any): UserSettings {
         inAppNotifyRepostsOfReposts: raw.inAppNotifyRepostsOfReposts ?? raw.InAppNotifyRepostsOfReposts ?? true,
         inAppNotifyOthers: raw.inAppNotifyOthers ?? raw.InAppNotifyOthers ?? true,
         notificationPreferences: raw.notificationPreferences ?? raw.NotificationPreferences ?? undefined,
-        enablePostViewCounts: raw.enablePostViewCounts ?? raw.EnablePostViewCounts ?? true
+        enablePostViewCounts: raw.enablePostViewCounts ?? raw.EnablePostViewCounts ?? true,
+        enableThreadNumbering: raw.enableThreadNumbering ?? raw.EnableThreadNumbering ?? false
     } as UserSettings;
 }
 

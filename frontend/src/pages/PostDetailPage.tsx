@@ -89,6 +89,7 @@ import ConfirmModal from '../components/common/ConfirmModal';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { formatHandleText } from '../utils/identity';
 import { getDynamicBatchSize } from '../utils/pagination';
+import { computeSelfThreadMap, formatThreadNumber, getPostMapKey, ThreadBadge } from '../utils/threadNumbering';
 
 import {
     FiAnchor,
@@ -296,6 +297,35 @@ const PostDetailPage: React.FC = () => {
         return list;
     }, [posts, post]);
     const parentPost = ancestors.length > 0 ? ancestors[ancestors.length - 1] : null;
+    const enableThreadNumbering = settings?.enableThreadNumbering ?? false;
+
+    const mainSelfThreadMap = React.useMemo<Map<string, ThreadBadge>>(() => {
+        if (!enableThreadNumbering || !post) return new Map();
+
+        // Collect contiguous self-reply chain forward from the focused post
+        const postAuthorKey = (post.author?.did || post.author?.handle || post.author?.id || '').toLowerCase();
+        const forwardChain: Post[] = [];
+        let tail = post;
+        const visited = new Set<string>([getPostMapKey(post)]);
+
+        for (let depth = 0; depth < 20; depth++) {
+            const nextSelf = replies.find((r: Post) => {
+                const rKey = getPostMapKey(r);
+                if (!rKey || visited.has(rKey)) return false;
+                const rAuthor = (r.author?.did || r.author?.handle || r.author?.id || '').toLowerCase();
+                if (!postAuthorKey || rAuthor !== postAuthorKey) return false;
+                const pid = r.replyToPostId;
+                if (!pid) return false;
+                return pid === tail.id || pid === tail.tid || (!!tail.uri && (pid === tail.uri || tail.uri.endsWith('/' + pid)));
+            });
+            if (!nextSelf) break;
+            visited.add(getPostMapKey(nextSelf));
+            forwardChain.push(nextSelf);
+            tail = nextSelf;
+        }
+
+        return computeSelfThreadMap([...ancestors, post, ...forwardChain]);
+    }, [enableThreadNumbering, ancestors, post, replies]);
 
     const [showDeleteConfirm, setShowDeleteConfirm] = React.useState(false);
     const [isInteractionModalOpen, setIsInteractionModalOpen] = React.useState(false);
@@ -906,6 +936,7 @@ const PostDetailPage: React.FC = () => {
                         hasTopLine={index > 0}
                         hasBottomLine={true}
                         hideBorder={true}
+                        threadBadge={mainSelfThreadMap.get(getPostMapKey(ancestor))}
                     />
                 </div>
             ))}
@@ -1053,6 +1084,18 @@ const PostDetailPage: React.FC = () => {
                                     >
                                         {post.author.handle?.startsWith('did:') ? '' : formatHandleText(post.author.handle)}
                                     </span>
+                                    {(() => {
+                                        const mainBadge = mainSelfThreadMap.get(getPostMapKey(post));
+                                        if (!mainBadge || mainBadge.total <= 1) return null;
+                                        return (
+                                            <span
+                                                data-testid="threadNumberBadge"
+                                                className="inline-flex items-center px-1.5 py-[1px] rounded-full bg-[#EFF2F6] dark:bg-dark-surface text-[#405168] dark:text-[#8798B0] text-[11px] font-semibold leading-[14px] tabular-nums shrink-0"
+                                            >
+                                                {formatThreadNumber(mainBadge.index, mainBadge.total)}
+                                            </span>
+                                        );
+                                    })()}
                                 </div>
                             </div>
 
@@ -1489,6 +1532,7 @@ const PostDetailPage: React.FC = () => {
                                                         hasBottomLine={false}
                                                         hasTopLine={false}
                                                         hideBorder={true}
+                                                        threadBadge={mainSelfThreadMap.get(getPostMapKey(reply))}
                                                     />
                                                 </div>
 
@@ -1568,12 +1612,15 @@ const PostDetailPage: React.FC = () => {
                                 : reply.repliesCount;
                             const showReadMore = remainingCount > 0;
 
+                            const chainThreadMap = enableThreadNumbering ? computeSelfThreadMap(chain) : new Map<string, ThreadBadge>();
+
                             return (
                                 <div key={reply.id} className="relative z-10 bg-white dark:bg-dark-bg">
                                     {chain.map((chainItem, idx) => {
                                         const isFirstInChain = idx === 0;
                                         const isLastInChain = idx === chain.length - 1;
                                         const hasNextInChain = !isLastInChain;
+                                        const badge = mainSelfThreadMap.get(getPostMapKey(chainItem)) ?? chainThreadMap.get(getPostMapKey(chainItem));
 
                                         return (
                                             <PostCard
@@ -1583,6 +1630,7 @@ const PostDetailPage: React.FC = () => {
                                                 hasTopLine={!isFirstInChain}
                                                 hasBottomLine={hasNextInChain}
                                                 hideBorder={hasNextInChain || (isLastInChain && showReadMore)}
+                                                threadBadge={badge}
                                             />
                                         );
                                     })}
