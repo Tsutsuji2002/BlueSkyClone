@@ -18,6 +18,8 @@ public partial class Post
 
     public DateTime? CreatedAt { get; set; }
 
+    public DateTime? EditedAt { get; set; }
+
     public Guid? ReplyToPostId { get; set; }
 
     public Guid? RootPostId { get; set; }

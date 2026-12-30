@@ -1,5 +1,5 @@
 import { apiSlice } from './apiSlice';
-import { Post } from '../../types';
+import { Post, PostVersion } from '../../types';
 import { mapAtProtoPostToPost } from '../../utils/postMapper';
 import { hydrateInteractionsAsync, seedInteractionTruth } from '../slices/postsSlice';
 
@@ -315,6 +315,15 @@ export const postApi = apiSlice.injectEndpoints({
             }),
             invalidatesTags: (result, error, { root }) => [{ type: 'Post', id: root }],
         }),
+        getPostVersions: builder.query<{ versions: PostVersion[] }, { uri?: string; postId?: string }>({
+            query: ({ uri, postId }) => ({
+                url: '/posts/versions',
+                params: {
+                    ...(uri ? { uri } : {}),
+                    ...(postId ? { postId } : {}),
+                },
+            }),
+        }),
     }),
 });
 
@@ -333,5 +342,7 @@ export const {
     useCreatePostMutation,
     useMuteThreadMutation,
     useUnmuteThreadMutation,
+    useGetPostVersionsQuery,
+    useLazyGetPostVersionsQuery,
 } = postApi;
 

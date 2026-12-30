@@ -53,6 +53,7 @@ export const mapAtProtoPostToPost = (atPost: any, seen: Set<string> = new Set())
             video: video,
             videoUrl: videoUrl,
             viewCount: typeof atPost.viewCount === 'number' ? atPost.viewCount : undefined,
+            editedAt: atPost.editedAt || undefined,
             isPinned: atPost.isPinned ?? (atPost.reason?.$type === 'app.bsky.feed.defs#reasonPin' ? true : undefined),
         } as Post;
     }
@@ -231,6 +232,7 @@ export const mapAtProtoPostToPost = (atPost: any, seen: Set<string> = new Set())
         author,
         content: record.text || atPost.content || '',
         createdAt: record.createdAt || atPost.indexedAt || atPost.createdAt || new Date().toISOString(),
+        editedAt: atPost.editedAt || record.editedAt || undefined,
         likesCount: atPost.likeCount ?? atPost.likesCount ?? 0,
         repostsCount: atPost.repostCount ?? atPost.repostsCount ?? 0,
         repliesCount: atPost.replyCount ?? atPost.repliesCount ?? 0,

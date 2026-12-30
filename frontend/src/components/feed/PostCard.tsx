@@ -66,6 +66,9 @@ import { useTranslation } from 'react-i18next';
 import { formatHandleText } from '../../utils/identity';
 import { canSharePostAsImage } from '../../utils/sharePostImage';
 import { ThreadBadge, formatThreadNumber, getPostThreadBadge } from '../../utils/threadNumbering';
+import { canEditPost, formatEditCountdown, getEditRemainingMs } from '../../utils/postEditing';
+import PostVersionsModal from '../../modals/PostVersionsModal';
+import { FiEdit2 } from 'react-icons/fi';
 
 interface PostCardProps {
     post: Post;
@@ -141,6 +144,8 @@ const PostCard: React.FC<PostCardProps> = React.memo(({ post: postData, isOwnPos
     const [isThreadMuted, setIsThreadMuted] = React.useState<boolean>(!!post?.viewer?.threadMuted);
     const [isPostHidden, setIsPostHidden] = React.useState<boolean>(false);
     const [isInteractionModalOpen, setIsInteractionModalOpen] = React.useState<boolean>(false);
+    const [showVersionsModal, setShowVersionsModal] = React.useState<boolean>(false);
+    const [editClock, setEditClock] = React.useState<number>(() => Date.now());
 
     const isPostPinned = Boolean(
         post?.isPinned ||
@@ -406,6 +411,16 @@ const PostCard: React.FC<PostCardProps> = React.memo(({ post: postData, isOwnPos
             }
         ] : []),
     ] : (isOwnPost ? [
+        ...(canEditPost(post, isOwnPost, editClock) ? [{
+            id: 'edit-post',
+            testId: 'postDropdownEditBtn',
+            label: t('post.edit_countdown', {
+                time: formatEditCountdown(getEditRemainingMs(post, editClock)),
+                defaultValue: `Edit post · ${formatEditCountdown(getEditRemainingMs(post, editClock))}`,
+            }),
+            icon: <FiEdit2 size={16} />,
+            onClick: () => dispatch(openEditPost(post)),
+        }] : []),
         {
             id: 'pin',
             testId: 'pinPostBtn',
@@ -713,6 +728,20 @@ const PostCard: React.FC<PostCardProps> = React.memo(({ post: postData, isOwnPos
                                 <span className="text-[15px] text-[#405168] dark:text-[#8798B0] pl-1 whitespace-nowrap shrink-0">
                                     · {formatPostDate(post.createdAt, i18n.language)}
                                 </span>
+                                {post.editedAt && (
+                                    <button
+                                        type="button"
+                                        data-testid="editedBadge"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            setShowVersionsModal(true);
+                                        }}
+                                        className="ml-1.5 inline-flex items-center gap-0.5 text-[12px] font-medium text-[#405168] dark:text-[#8798B0] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                                    >
+                                        <FiEdit2 size={11} />
+                                        <span>{t('post.edited', 'Edited')}</span>
+                                    </button>
+                                )}
                                 {(() => {
                                     const resolvedThreadBadge = threadBadge ?? getPostThreadBadge(post);
                                     if (!resolvedThreadBadge || resolvedThreadBadge.total <= 1) return null;
@@ -920,7 +949,7 @@ const PostCard: React.FC<PostCardProps> = React.memo(({ post: postData, isOwnPos
                                     />
                                 </div>
 
-                                <div onClick={(e) => e.stopPropagation()} className="flex items-center">
+                                <div onClick={(e) => { e.stopPropagation(); setEditClock(Date.now()); }} className="flex items-center">
                                     <Dropdown
                                         trigger={
                                             <button className="flex items-center hover:text-primary-500 transition-colors p-1.5 rounded-full hover:bg-primary-500/10">
@@ -948,6 +977,14 @@ const PostCard: React.FC<PostCardProps> = React.memo(({ post: postData, isOwnPos
                     setAllowQuotes={() => { }}
                     postUri={post.uri!}
                     loading={false}
+                />
+            )}
+            {showVersionsModal && (
+                <PostVersionsModal
+                    isOpen={showVersionsModal}
+                    onClose={() => setShowVersionsModal(false)}
+                    postUri={post.uri}
+                    postId={post.id}
                 />
             )}
         </div>

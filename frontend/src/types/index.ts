@@ -259,6 +259,7 @@ export interface Post {
     video?: PostVideo;
     linkPreview?: LinkPreview;
     createdAt: string;
+    editedAt?: string;
     likesCount: number;
     repostsCount: number;
     bookmarksCount: number;
@@ -306,6 +307,16 @@ export interface Post {
     isPinned?: boolean;
     isLinkPreviewPending?: boolean;
     labels?: string[];
+}
+
+export interface PostVersion {
+    versionNumber: number;
+    content?: string;
+    facets?: Facet[];
+    altTexts?: string[];
+    createdAt?: string;
+    isCurrent: boolean;
+    cid?: string;
 }
 
 export interface SuggestedUser {

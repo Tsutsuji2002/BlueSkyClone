@@ -38,6 +38,7 @@ import {
     MAX_THREAD_SEGMENTS,
     formatThreadNumber,
 } from '../utils/threadNumbering';
+import { formatEditCountdown, getEditRemainingMs } from '../utils/postEditing';
 
 const CreatePostModal: React.FC = () => {
     const dispatch = useAppDispatch();
@@ -88,6 +89,17 @@ const CreatePostModal: React.FC = () => {
     // Multi-post thread segments (additional self-replies after the primary post)
     const [threadSegments, setThreadSegments] = useState<string[]>([]);
     const [isPublishingThread, setIsPublishingThread] = useState(false);
+
+    // Live edit window countdown (Bluesky v1.140.0 5-minute edit rule)
+    const [editNowMs, setEditNowMs] = useState(() => Date.now());
+    useEffect(() => {
+        if (!isOpen || !isEditing || !postToEdit) return;
+        setEditNowMs(Date.now());
+        const timer = window.setInterval(() => setEditNowMs(Date.now()), 1000);
+        return () => window.clearInterval(timer);
+    }, [isOpen, isEditing, postToEdit?.id, postToEdit?.createdAt, postToEdit?.editedAt]);
+    const editRemainingMs = isEditing ? getEditRemainingMs(postToEdit, editNowMs) : 0;
+    const isEditWindowExpired = isEditing && (!!postToEdit?.editedAt || editRemainingMs <= 0);
 
     // Drafts state
     const [isDraftsOpen, setIsDraftsOpen] = useState(false);
@@ -506,22 +518,28 @@ const CreatePostModal: React.FC = () => {
 
         try {
             if (isEditing && postToEdit) {
-                const mediaFiles = images.filter(img => img.file).map(img => img.file as File);
-                const gifMedia = postToEdit.media?.find(m => m.type === 'gif' && m.url === selectedGifUrl);
+                if (postToEdit.editedAt) {
+                    dispatch(showToast({ message: t('post.edit_already_used', 'Posts can only be edited once.'), type: 'error' }));
+                    return;
+                }
+                if (getEditRemainingMs(postToEdit, Date.now()) <= 0) {
+                    dispatch(showToast({ message: t('post.edit_window_expired', 'The 5-minute edit window has expired.'), type: 'error' }));
+                    return;
+                }
+
                 const existingMediaIdsToKeep: string[] = [
                     ...images.filter(img => !img.file && img.id).map(img => img.id as string),
                     ...(video?.id ? [video.id as string] : []),
-                    ...(gifMedia?.id ? [gifMedia.id as string] : [])
+                    ...((postToEdit.media || []).filter(m => m.type === 'gif' && m.id).map(m => m.id as string))
                 ];
+                const altTexts = images.map(img => img.alt || '');
 
                 await dispatch(updatePost({
                     id: postToEdit.tid || postToEdit.id,
                     content,
-                    mediaFiles: mediaFiles.length > 0 ? mediaFiles : undefined,
-                    videoFile: videoFile || undefined,
                     linkPreview: linkPreview || undefined,
-                    gifUrl: selectedGifUrl || undefined,
                     existingMediaIdsToKeep: existingMediaIdsToKeep.length > 0 ? existingMediaIdsToKeep : undefined,
+                    altTexts: altTexts.length > 0 ? altTexts : undefined,
                     labels: labels.length > 0 ? labels : undefined,
                 })).unwrap();
                 dispatch(showToast({ message: t('post.updated_success', 'Post updated successfully'), type: 'success' }));
@@ -778,7 +796,7 @@ const CreatePostModal: React.FC = () => {
                             )}
                             <button
                                 onClick={handleSubmit}
-                                disabled={(!content.trim() && images.length === 0 && !video && !selectedGifUrl) || isOverLimit || isBusyPublishing}
+                                disabled={(!content.trim() && images.length === 0 && !video && !selectedGifUrl) || isOverLimit || isBusyPublishing || isEditWindowExpired}
                                 className="px-[18px] py-[6px] rounded-full text-[14px] font-bold transition-all bg-[#1d9bf0] text-white hover:bg-[#1a8cd8] disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                                 {isBusyPublishing
@@ -808,6 +826,30 @@ const CreatePostModal: React.FC = () => {
                     )}
 
                     <div className="px-4 pt-3 pb-2 overflow-y-auto flex-1">
+                        {isEditing && (
+                            <div
+                                className={cn(
+                                    "mb-3 px-3 py-2 rounded-[10px] border text-[13px] leading-[17px]",
+                                    isEditWindowExpired
+                                        ? "bg-red-50 border-red-200 text-red-700 dark:bg-red-950/30 dark:border-red-900 dark:text-red-300"
+                                        : "bg-[#EFF5FF] border-[#DCE2EA] text-[#232E3E] dark:bg-blue-950/30 dark:border-dark-border dark:text-blue-200"
+                                )}
+                            >
+                                <div className="font-semibold">
+                                    {isEditWindowExpired
+                                        ? t('post.edit_window_expired', 'The 5-minute edit window has expired.')
+                                        : t('post.edit_window_banner', {
+                                              time: formatEditCountdown(editRemainingMs),
+                                              defaultValue: `Edit available for ${formatEditCountdown(editRemainingMs)} · You can edit this post once.`,
+                                          })}
+                                </div>
+                                {!isEditWindowExpired && (images.length > 0 || video || selectedGifUrl) && (
+                                    <div className="text-[12px] text-[#405168] dark:text-[#8798B0] mt-0.5">
+                                        {t('post.edit_media_locked', 'Attached media cannot be changed when editing. You can still update text and alt text.')}
+                                    </div>
+                                )}
+                            </div>
+                        )}
                         <div className="flex gap-3">
                             <Avatar src={user?.avatar} alt={user?.displayName || 'User'} size="md" />
 
@@ -939,12 +981,14 @@ const CreatePostModal: React.FC = () => {
                                         {video ? (
                                             <div className="relative aspect-video rounded-2xl overflow-hidden bg-black group">
                                                 <video src={video.url} className="w-full h-full object-contain" controls />
-                                                <button
-                                                    onClick={() => setVideo(null)}
-                                                    className="absolute top-2 right-2 p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-full transition-colors z-10"
-                                                >
-                                                    <FiX size={18} />
-                                                </button>
+                                                {!isEditing && (
+                                                    <button
+                                                        onClick={() => setVideo(null)}
+                                                        className="absolute top-2 right-2 p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-full transition-colors z-10"
+                                                    >
+                                                        <FiX size={18} />
+                                                    </button>
+                                                )}
                                                 <div className="absolute bottom-4 left-4 flex items-center gap-2 bg-black/60 px-3 py-1.5 rounded-full text-white text-sm backdrop-blur-sm shadow-lg">
                                                     <FiSmile size={14} />
                                                     <span>{t('post.captions_alt_text')}</span>
@@ -960,12 +1004,14 @@ const CreatePostModal: React.FC = () => {
                                                     {images.map((img, idx) => (
                                                         <div key={idx} className="relative aspect-video group">
                                                             <img src={img.url} alt="" className="w-full h-full object-cover" />
-                                                            <button
-                                                                onClick={() => handleRemoveImage(idx)}
-                                                                className="absolute top-2 right-2 p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-full transition-colors"
-                                                            >
-                                                                <FiX size={18} />
-                                                            </button>
+                                                            {!isEditing && (
+                                                                <button
+                                                                    onClick={() => handleRemoveImage(idx)}
+                                                                    className="absolute top-2 right-2 p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-full transition-colors"
+                                                                >
+                                                                    <FiX size={18} />
+                                                                </button>
+                                                            )}
                                                             <button
                                                                 onClick={() => openAltModal(idx)}
                                                                 className={cn(
@@ -992,12 +1038,14 @@ const CreatePostModal: React.FC = () => {
                                 {selectedGifUrl && (
                                     <div className="mb-4 relative rounded-2xl overflow-hidden bg-gray-100 dark:bg-dark-surface aspect-video">
                                         <img src={selectedGifUrl} alt="Selected GIF" className="w-full h-full object-contain" />
-                                        <button
-                                            onClick={() => setSelectedGifUrl(null)}
-                                            className="absolute top-2 right-2 p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-full transition-colors z-10"
-                                        >
-                                            <FiX size={18} />
-                                        </button>
+                                        {!isEditing && (
+                                            <button
+                                                onClick={() => setSelectedGifUrl(null)}
+                                                className="absolute top-2 right-2 p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-full transition-colors z-10"
+                                            >
+                                                <FiX size={18} />
+                                            </button>
+                                        )}
                                         <div className="absolute bottom-2 left-2 px-1.5 py-0.5 bg-black/60 text-white rounded font-bold text-[10px]">
                                             GIF
                                         </div>
@@ -1076,12 +1124,12 @@ const CreatePostModal: React.FC = () => {
                             <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept="image/*,video/*" multiple />
                             <button
                                 onClick={() => { handleImageClick(); setShowEmojiPicker(false); setShowGifPicker(false); }}
-                                disabled={images.length >= 20 || !!video || !!selectedGifUrl}
+                                disabled={isEditing || images.length >= 20 || !!video || !!selectedGifUrl}
                                 className="p-2.5 rounded-full text-[#1d9bf0] hover:bg-[#1d9bf0]/10 transition-colors disabled:opacity-40"
                             ><FiImage size={20} strokeWidth={2.5} /></button>
                             <button
                                 onClick={() => { setShowGifPicker(!showGifPicker); setShowEmojiPicker(false); }}
-                                disabled={images.length > 0 || !!video || !!selectedGifUrl}
+                                disabled={isEditing || images.length > 0 || !!video || !!selectedGifUrl}
                                 className="px-2.5 py-2.5 rounded-full text-[#1d9bf0] hover:bg-[#1d9bf0]/10 transition-colors font-bold text-[14px] leading-none disabled:opacity-40"
                             >GIF</button>
                             <button

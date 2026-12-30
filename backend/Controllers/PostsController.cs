@@ -322,12 +322,34 @@ public class PostsController : ControllerBase
             if (post == null) return NotFound("Post not found or you are not authorized to edit it.");
             return Ok(post);
         }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
         catch (Exception ex)
         {
             Console.WriteLine($"[PostsController] UpdatePost error: {ex.Message}");
             // Return detailed message to help debug concurrency
             return BadRequest(new { message = ex.Message, detailed = ex.ToString() });
         }
+    }
+
+    /// <summary>
+    /// Returns public edit version history for a post (local PostVersions or ATProto app.bsky.feed.getPostVersions).
+    /// </summary>
+    [AllowAnonymous]
+    [HttpGet("versions")]
+    public async Task<IActionResult> GetPostVersions([FromQuery] string? uri = null, [FromQuery] string? postId = null)
+    {
+        if (string.IsNullOrWhiteSpace(uri) && string.IsNullOrWhiteSpace(postId))
+            return BadRequest(new { message = "uri or postId is required." });
+
+        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid? viewerId = Guid.TryParse(userIdStr, out var parsedViewerId) ? parsedViewerId : null;
+        Guid? parsedPostId = Guid.TryParse(postId, out var pid) ? pid : null;
+
+        var versions = await _postService.GetPostVersionsAsync(uri, parsedPostId, viewerId);
+        return Ok(new { versions });
     }
 
     [HttpGet("details")]

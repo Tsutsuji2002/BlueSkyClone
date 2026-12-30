@@ -867,6 +867,7 @@ public class PostService : IPostService
             var text = recordObj.TryGetProperty("text", out var t) ? t.GetString() : "";
             var createdAtStr = recordObj.TryGetProperty("createdAt", out var ca) ? ca.GetString() : null;
             DateTime.TryParse(createdAtStr, out var createdAt);
+            DateTime? editedAt = TryExtractEditedAt(postObj, recordObj);
 
             var facets = new List<FacetDto>();
             if (recordObj.TryGetProperty("facets", out var facetsProp) && facetsProp.ValueKind == JsonValueKind.Array)
@@ -917,6 +918,7 @@ public class PostService : IPostService
                 Facets = facets,
                 Tags = tags,
                 CreatedAt = createdAt,
+                EditedAt = editedAt,
                 Author = authorDto,
                 LikesCount = likeCount,
                 RepostsCount = repostCount,
@@ -966,6 +968,187 @@ public class PostService : IPostService
             _logger.LogWarning("Failed to map post object: {Err}", ex.Message);
             return null;
         }
+    }
+
+    private static DateTime? TryExtractEditedAt(JsonElement postObj, JsonElement recordObj)
+    {
+        if (postObj.ValueKind == JsonValueKind.Object &&
+            postObj.TryGetProperty("editedAt", out var pe) &&
+            pe.ValueKind == JsonValueKind.String &&
+            DateTime.TryParse(pe.GetString(), out var pdt))
+        {
+            return pdt.ToUniversalTime();
+        }
+        if (recordObj.ValueKind == JsonValueKind.Object &&
+            recordObj.TryGetProperty("editedAt", out var re) &&
+            re.ValueKind == JsonValueKind.String &&
+            DateTime.TryParse(re.GetString(), out var rdt))
+        {
+            return rdt.ToUniversalTime();
+        }
+        return null;
+    }
+
+    public async Task<List<PostVersionDto>> GetPostVersionsAsync(string? uri, Guid? postId, Guid? viewerId)
+    {
+        // 1. Try local DB first if postId provided or URI matches a local post
+        Post? localPost = null;
+        if (postId.HasValue && postId.Value != Guid.Empty)
+        {
+            localPost = await _unitOfWork.Posts.Query()
+                .AsNoTracking()
+                .Include(p => p.PostMedia)
+                .FirstOrDefaultAsync(p => p.Id == postId.Value);
+        }
+        else if (!string.IsNullOrWhiteSpace(uri))
+        {
+            var normalized = NormalizeUri(uri);
+            var tid = normalized.Split('/').LastOrDefault();
+            localPost = await _unitOfWork.Posts.Query()
+                .AsNoTracking()
+                .Include(p => p.PostMedia)
+                .FirstOrDefaultAsync(p => p.Uri == normalized || (tid != null && p.Tid == tid));
+        }
+
+        if (localPost != null)
+        {
+            var dbVersions = await _unitOfWork.PostVersions.Query()
+                .AsNoTracking()
+                .Where(v => v.PostId == localPost.Id)
+                .OrderByDescending(v => v.VersionNumber)
+                .ToListAsync();
+
+            if (dbVersions.Count > 0)
+            {
+                var currentAltTexts = (localPost.PostMedia ?? Enumerable.Empty<PostMedium>())
+                    .Where(m => m.Type == "image")
+                    .OrderBy(m => m.Position ?? 0)
+                    .Select(m => m.AltText ?? "")
+                    .ToList();
+
+                var results = new List<PostVersionDto>
+                {
+                    new PostVersionDto
+                    {
+                        VersionNumber = dbVersions.Max(v => v.VersionNumber) + 1,
+                        Content = localPost.Content,
+                        Facets = string.IsNullOrEmpty(localPost.FacetsJson)
+                            ? new List<FacetDto>()
+                            : System.Text.Json.JsonSerializer.Deserialize<List<FacetDto>>(localPost.FacetsJson, new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new List<FacetDto>(),
+                        AltTexts = currentAltTexts,
+                        CreatedAt = (localPost.EditedAt ?? localPost.CreatedAt).HasValue
+                            ? DateTime.SpecifyKind((localPost.EditedAt ?? localPost.CreatedAt)!.Value, DateTimeKind.Utc)
+                            : null,
+                        IsCurrent = true,
+                        Cid = localPost.Cid
+                    }
+                };
+
+                foreach (var v in dbVersions)
+                {
+                    results.Add(new PostVersionDto
+                    {
+                        VersionNumber = v.VersionNumber,
+                        Content = v.Content,
+                        Facets = string.IsNullOrEmpty(v.FacetsJson)
+                            ? new List<FacetDto>()
+                            : System.Text.Json.JsonSerializer.Deserialize<List<FacetDto>>(v.FacetsJson, new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new List<FacetDto>(),
+                        AltTexts = string.IsNullOrEmpty(v.AltTextsJson)
+                            ? new List<string>()
+                            : System.Text.Json.JsonSerializer.Deserialize<List<string>>(v.AltTextsJson) ?? new List<string>(),
+                        CreatedAt = DateTime.SpecifyKind(v.CreatedAt, DateTimeKind.Utc),
+                        IsCurrent = false,
+                        Cid = v.Cid
+                    });
+                }
+
+                return results;
+            }
+        }
+
+        // 2. Fallback: proxy ATProto app.bsky.feed.getPostVersions for remote Bluesky posts
+        var targetUri = !string.IsNullOrWhiteSpace(uri) ? NormalizeUri(uri) : localPost?.Uri;
+        if (!string.IsNullOrWhiteSpace(targetUri) && targetUri.StartsWith("at://", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                string? token = null;
+                if (viewerId.HasValue && viewerId.Value != Guid.Empty)
+                {
+                    token = await _userService.GetOrRefreshBlueskyTokenAsync(viewerId.Value);
+                }
+
+                var res = await _xrpcProxy.ProxyRequestAsync(
+                    did: !string.IsNullOrEmpty(token) ? "https://api.bsky.app" : "public.api.bsky.app",
+                    nsid: "app.bsky.feed.getPostVersions",
+                    queryParams: new[] { new KeyValuePair<string, string?>("uri", targetUri) },
+                    token: token,
+                    method: "GET"
+                );
+
+                if (!res.Success && !string.IsNullOrEmpty(token))
+                {
+                    res = await _xrpcProxy.ProxyRequestAsync(
+                        did: "public.api.bsky.app",
+                        nsid: "app.bsky.feed.getPostVersions",
+                        queryParams: new[] { new KeyValuePair<string, string?>("uri", targetUri) },
+                        token: null,
+                        method: "GET"
+                    );
+                }
+
+                if (res.Success && !string.IsNullOrWhiteSpace(res.Content))
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(res.Content);
+                    JsonElement arr = default;
+                    bool found = (doc.RootElement.TryGetProperty("versions", out arr) && arr.ValueKind == JsonValueKind.Array) ||
+                                 (doc.RootElement.TryGetProperty("posts", out arr) && arr.ValueKind == JsonValueKind.Array);
+
+                    if (found)
+                    {
+                        var remoteVersions = new List<PostVersionDto>();
+                        int idx = 0;
+                        int total = arr.GetArrayLength();
+                        foreach (var el in arr.EnumerateArray())
+                        {
+                            var rec = el.TryGetProperty("record", out var recProp) && recProp.ValueKind == JsonValueKind.Object ? recProp : el;
+                            var text = rec.TryGetProperty("text", out var txt) ? txt.GetString() : "";
+                            var cid = el.TryGetProperty("cid", out var cProp) ? cProp.GetString() : null;
+                            DateTime? ts = TryExtractEditedAt(el, rec);
+                            if (!ts.HasValue && rec.TryGetProperty("createdAt", out var ca) && DateTime.TryParse(ca.GetString(), out var cdt))
+                            {
+                                ts = cdt.ToUniversalTime();
+                            }
+
+                            var alts = new List<string>();
+                            if (el.TryGetProperty("embed", out var emb) && emb.TryGetProperty("images", out var eImgs) && eImgs.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var img in eImgs.EnumerateArray())
+                                    alts.Add(img.TryGetProperty("alt", out var a) ? a.GetString() ?? "" : "");
+                            }
+
+                            remoteVersions.Add(new PostVersionDto
+                            {
+                                VersionNumber = total - idx,
+                                Content = text,
+                                AltTexts = alts,
+                                CreatedAt = ts,
+                                IsCurrent = idx == 0,
+                                Cid = cid
+                            });
+                            idx++;
+                        }
+                        if (remoteVersions.Count > 0) return remoteVersions;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("[GetPostVersionsAsync] Remote proxy failed for {Uri}: {Err}", targetUri, ex.Message);
+            }
+        }
+
+        return new List<PostVersionDto>();
     }
 
     private static void TryApplyOpThreadMetadata(PostDto dto, JsonElement sourceObj)
@@ -2415,6 +2598,12 @@ public class PostService : IPostService
                 if (hasRemotePost)
                 {
                     TryApplyOpThreadMetadata(post, remotePost);
+                    var remoteRec = remotePost.TryGetProperty("record", out var rrProp) ? rrProp : default;
+                    var remoteEditedAt = TryExtractEditedAt(remotePost, remoteRec);
+                    if (remoteEditedAt.HasValue)
+                    {
+                        post.EditedAt = remoteEditedAt.Value;
+                    }
                 }
 
                 // Strictly author-only private post view count hydration (stripped for all non-authors)
@@ -3763,129 +3952,105 @@ public class PostService : IPostService
                 return null;
             }
 
-            // Update basic fields
+            // --- Enforce Bluesky v1.140.0 post editing rules ---
+            if (post.EditedAt.HasValue)
+            {
+                throw new InvalidOperationException("Posts can only be edited once.");
+            }
+            if (post.CreatedAt.HasValue)
+            {
+                var createdUtc = post.CreatedAt.Value.Kind == DateTimeKind.Unspecified
+                    ? DateTime.SpecifyKind(post.CreatedAt.Value, DateTimeKind.Utc)
+                    : post.CreatedAt.Value.ToUniversalTime();
+                if (DateTime.UtcNow - createdUtc > TimeSpan.FromMinutes(5))
+                {
+                    throw new InvalidOperationException("The 5-minute edit window has expired.");
+                }
+            }
+
+            // Media cannot be added, removed, or swapped during edit (text & alt-text only)
+            if ((request.Images != null && request.Images.Any()) ||
+                request.Video != null ||
+                !string.IsNullOrEmpty(request.PreUploadedVideoUrl))
+            {
+                throw new InvalidOperationException("Media cannot be added or replaced when editing a post.");
+            }
+            if (!string.IsNullOrEmpty(request.GifUrl) &&
+                !post.PostMedia.Any(m => m.Type == "gif" && string.Equals(m.Url, request.GifUrl, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException("Media cannot be added or replaced when editing a post.");
+            }
+            if (request.ExistingMediaIdsToKeep != null &&
+                post.PostMedia.Any(m => !request.ExistingMediaIdsToKeep.Contains(m.Id)))
+            {
+                throw new InvalidOperationException("Media cannot be removed when editing a post.");
+            }
+
+            // --- Snapshot original version into PostVersions before mutating ---
+            var existingImagesOrdered = post.PostMedia
+                .Where(m => m.Type == "image")
+                .OrderBy(m => m.Position ?? 0)
+                .ToList();
+            var prevAltTexts = existingImagesOrdered.Select(m => m.AltText ?? "").ToList();
+            var existingMaxVersion = await _unitOfWork.PostVersions.Query()
+                .Where(v => v.PostId == post.Id)
+                .Select(v => (int?)v.VersionNumber)
+                .MaxAsync() ?? 0;
+
+            var originalCreatedUtc = post.CreatedAt.HasValue
+                ? (post.CreatedAt.Value.Kind == DateTimeKind.Unspecified
+                    ? DateTime.SpecifyKind(post.CreatedAt.Value, DateTimeKind.Utc)
+                    : post.CreatedAt.Value.ToUniversalTime())
+                : DateTime.UtcNow;
+
+            await _unitOfWork.PostVersions.AddAsync(new PostVersion
+            {
+                Id = Guid.NewGuid(),
+                PostId = post.Id,
+                VersionNumber = existingMaxVersion + 1,
+                Content = post.Content,
+                FacetsJson = post.FacetsJson,
+                AltTextsJson = existingImagesOrdered.Count > 0
+                    ? System.Text.Json.JsonSerializer.Serialize(prevAltTexts)
+                    : null,
+                Cid = post.Cid,
+                CreatedAt = originalCreatedUtc
+            });
+
+            // Update editable fields (text, facets, alt-text) and stamp EditedAt
+            var editedAtUtc = DateTime.UtcNow;
             post.Content = request.Content;
+            post.EditedAt = editedAtUtc;
             post.Language = request.Language ?? post.Language;
             post.ReplyRestriction = request.ReplyRestriction ?? post.ReplyRestriction;
             post.AllowQuotes = request.AllowQuotes ?? post.AllowQuotes;
 
-            // --- Media Management ---
-            // Consolidate all media items to remove
-            var mediaToRemove = post.PostMedia
-                .Where(m => request.ExistingMediaIdsToKeep != null && !request.ExistingMediaIdsToKeep.Contains(m.Id))
-                .ToList();
-
-            Console.WriteLine($"[UpdatePostAsync] Post has {post.PostMedia.Count} existing media. mediaToRemove count: {mediaToRemove.Count}");
-
-            // If we are providing a NEW video or GIF, ensure the existing ones are removed even if not explicitly in ExistingMediaIdsToKeep
-            if (request.Video != null || !string.IsNullOrEmpty(request.PreUploadedVideoUrl))
+            try
             {
-                var existingVideo = post.PostMedia.FirstOrDefault(m => m.Type == "video");
-                if (existingVideo != null && !mediaToRemove.Contains(existingVideo)) mediaToRemove.Add(existingVideo);
-            }
-            if (!string.IsNullOrEmpty(request.GifUrl))
-            {
-                var existingGif = post.PostMedia.FirstOrDefault(m => m.Type == "gif");
-                if (existingGif != null && !mediaToRemove.Contains(existingGif)) mediaToRemove.Add(existingGif);
-            }
-
-            foreach (var m in mediaToRemove)
-            {
-                if (_unitOfWork.PostMedia.Query().Any(pm => pm.Id == m.Id))
+                if (!string.IsNullOrEmpty(post.Content))
                 {
-                    _unitOfWork.PostMedia.Remove(m);
+                    var newFacets = await GetFacetsAsync(post.Content);
+                    post.FacetsJson = newFacets.Any()
+                        ? System.Text.Json.JsonSerializer.Serialize(newFacets)
+                        : null;
                 }
-                post.PostMedia.Remove(m);
-            }
-
-            if (!string.IsNullOrEmpty(request.GifUrl))
-            {
-                // Only add if it's a NEW GIF (not already in post.PostMedia)
-                if (!post.PostMedia.Any(m => m.Type == "gif" && m.Url == request.GifUrl))
+                else
                 {
-                    var gifMedia = new PostMedium
-                    {
-                        Id = Guid.NewGuid(),
-                        PostId = post.Id,
-                        Type = "gif",
-                        Url = request.GifUrl,
-                        CreatedAt = DateTime.UtcNow
-                    };
-                    await _unitOfWork.PostMedia.AddAsync(gifMedia);
-                    post.PostMedia.Add(gifMedia);
-                    Console.WriteLine($"[UpdatePostAsync] Added new GIF record: {request.GifUrl}");
+                    post.FacetsJson = null;
                 }
             }
-
-            if (request.Video != null)
+            catch (Exception facetEx)
             {
-                var (videoPath, videoCid, _) = await SaveFileAsync(request.Video, "posts");
-                var videoMedia = new PostMedium
-                {
-                    Id = Guid.NewGuid(),
-                    PostId = post.Id,
-                    Type = "video",
-                    Url = videoPath,
-                    Cid = videoCid,
-                    CreatedAt = DateTime.UtcNow
-                };
-                await _unitOfWork.PostMedia.AddAsync(videoMedia);
-                post.PostMedia.Add(videoMedia);
-                Console.WriteLine($"[UpdatePostAsync] Added new video: {videoPath}");
-            }
-            else if (!string.IsNullOrEmpty(request.PreUploadedVideoUrl))
-            {
-                var videoMedia = new PostMedium
-                {
-                    Id = Guid.NewGuid(),
-                    PostId = post.Id,
-                    Type = "video",
-                    Url = request.PreUploadedVideoUrl,
-                    CreatedAt = DateTime.UtcNow
-                };
-                await _unitOfWork.PostMedia.AddAsync(videoMedia);
-                post.PostMedia.Add(videoMedia);
-                Console.WriteLine($"[UpdatePostAsync] Added pre-uploaded video: {request.PreUploadedVideoUrl}");
+                _logger.LogWarning("[UpdatePostAsync] Facet regeneration failed: {Err}", facetEx.Message);
             }
 
-            // Handle New Images
-            if (request.Images != null && request.Images.Any())
+            // Update AltTexts for existing images only (media stays locked)
+            if (request.AltTexts != null)
             {
-                Console.WriteLine($"[UpdatePostAsync] Processing {request.Images.Count} new images");
-                int currentMaxPos = post.PostMedia.Select(m => m.Position ?? -1).DefaultIfEmpty(-1).Max();
-                for (int i = 0; i < request.Images.Count; i++)
+                for (int i = 0; i < existingImagesOrdered.Count && i < request.AltTexts.Count; i++)
                 {
-                    var file = request.Images[i];
-                    var altText = request.AltTexts != null && i < request.AltTexts.Count ? request.AltTexts[i] : null;
-                    var (imagePath, imageCid, thumbPath) = await SaveFileAsync(file, "posts");
-                    var imageMedia = new PostMedium
-                    {
-                        Id = Guid.NewGuid(),
-                        PostId = post.Id,
-                        Type = "image",
-                        Url = imagePath,
-                        Cid = imageCid,
-                        AltText = altText,
-                        ThumbnailUrl = thumbPath,
-                        Position = currentMaxPos + 1 + i,
-                        CreatedAt = DateTime.UtcNow
-                    };
-                    await _unitOfWork.PostMedia.AddAsync(imageMedia);
-                    post.PostMedia.Add(imageMedia);
-                    Console.WriteLine($"[UpdatePostAsync] Added new image {i}: {imagePath}");
+                    existingImagesOrdered[i].AltText = request.AltTexts[i];
                 }
-            }
-
-            // Update AltTexts for existing images
-            if (request.AltTexts != null && request.ExistingMediaIdsToKeep != null)
-            {
-                 // Logic to map AltTexts to correct existing media would be complex without index alignment in request
-                 // But typically the frontend should send them in order
-                 var existingImages = post.PostMedia.Where(m => m.Type == "image").OrderBy(m => m.Position ?? 0).ToList();
-                 for (int i = 0; i < existingImages.Count && i < request.AltTexts.Count; i++)
-                 {
-                     existingImages[i].AltText = request.AltTexts[i];
-                 }
             }
 
             // --- Link Preview ---
@@ -4115,6 +4280,83 @@ public class PostService : IPostService
                     var cid = await _repoManager.CreateRecordAsync(author.Did, "app.bsky.feed.post", postRecord);
                     await _repoManager.SignRepoAsync(author.Did, cid);
                     Console.WriteLine($"[UpdatePostAsync] Repo updated and signed for User {userId}");
+
+                    // --- Sync edit to Bluesky PDS via com.atproto.repo.getRecord + putRecord ---
+                    var bskyToken = await _userService.GetOrRefreshBlueskyTokenAsync(userId);
+                    var rkey = !string.IsNullOrEmpty(post.Uri) ? post.Uri.Split('/').LastOrDefault() : post.Tid;
+                    if (!string.IsNullOrEmpty(bskyToken) && !string.IsNullOrEmpty(rkey))
+                    {
+                        var getRes = await _xrpcProxy.ProxyRequestAsync(
+                            did: author.Did,
+                            nsid: "com.atproto.repo.getRecord",
+                            queryParams: new[]
+                            {
+                                new KeyValuePair<string, string?>("repo", author.Did),
+                                new KeyValuePair<string, string?>("collection", "app.bsky.feed.post"),
+                                new KeyValuePair<string, string?>("rkey", rkey)
+                            },
+                            token: bskyToken,
+                            method: "GET"
+                        );
+
+                        if (getRes.Success && !string.IsNullOrWhiteSpace(getRes.Content))
+                        {
+                            var node = Newtonsoft.Json.Linq.JObject.Parse(getRes.Content);
+                            if (node["value"] is Newtonsoft.Json.Linq.JObject existingRecord)
+                            {
+                                existingRecord["text"] = post.Content ?? "";
+                                existingRecord["editedAt"] = editedAtUtc.ToString("O");
+
+                                if (!string.IsNullOrEmpty(post.FacetsJson))
+                                {
+                                    existingRecord["facets"] = Newtonsoft.Json.Linq.JArray.Parse(post.FacetsJson);
+                                }
+                                else
+                                {
+                                    existingRecord.Remove("facets");
+                                }
+
+                                // Update alt texts on existing image blobs without mutating media refs
+                                var altList = request.AltTexts ?? new List<string>();
+                                if (existingRecord["embed"] is Newtonsoft.Json.Linq.JObject embedObj)
+                                {
+                                    var imgsToken = embedObj["images"] ?? embedObj["media"]?["images"];
+                                    if (imgsToken is Newtonsoft.Json.Linq.JArray imgsArr)
+                                    {
+                                        for (int i = 0; i < imgsArr.Count && i < altList.Count; i++)
+                                        {
+                                            if (imgsArr[i] is Newtonsoft.Json.Linq.JObject imgObj)
+                                            {
+                                                imgObj["alt"] = altList[i] ?? "";
+                                            }
+                                        }
+                                    }
+                                }
+
+                                var putBody = new
+                                {
+                                    repo = author.Did,
+                                    collection = "app.bsky.feed.post",
+                                    rkey = rkey,
+                                    record = existingRecord
+                                };
+
+                                var putRes = await _xrpcProxy.ProxyRequestAsync(
+                                    did: author.Did,
+                                    nsid: "com.atproto.repo.putRecord",
+                                    queryParams: Enumerable.Empty<KeyValuePair<string, string?>>(),
+                                    token: bskyToken,
+                                    method: "POST",
+                                    body: putBody
+                                );
+
+                                if (!putRes.Success)
+                                {
+                                    _logger.LogWarning("[UpdatePostAsync] Remote putRecord returned {Status}: {Body}", putRes.StatusCode, putRes.Content);
+                                }
+                            }
+                        }
+                    }
                 }
             }
             catch (Exception ex)
@@ -8021,6 +8263,7 @@ public class PostService : IPostService
                 ? new List<FacetDto>() 
                 : System.Text.Json.JsonSerializer.Deserialize<List<FacetDto>>(post.FacetsJson, new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new List<FacetDto>(),
             CreatedAt = post.CreatedAt.HasValue ? DateTime.SpecifyKind(post.CreatedAt.Value, DateTimeKind.Utc) : (DateTime?)null,
+            EditedAt = post.EditedAt.HasValue ? DateTime.SpecifyKind(post.EditedAt.Value, DateTimeKind.Utc) : (DateTime?)null,
             Author = post.Author == null ? new AuthorDto { Id = post.AuthorId, Username = "unknown", Handle = "unknown" } : new AuthorDto
             {
                 Id = post.Author.Id,

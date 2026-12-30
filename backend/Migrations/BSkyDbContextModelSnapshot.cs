@@ -1025,6 +1025,9 @@ namespace BSkyClone.Migrations
                         .HasColumnType("datetime2")
                         .HasDefaultValueSql("(getutcdate())");
 
+                    b.Property<DateTime?>("EditedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("FacetsJson")
                         .HasColumnType("nvarchar(max)");
 
@@ -1203,6 +1206,45 @@ namespace BSkyClone.Migrations
                     b.HasIndex("PostId");
 
                     b.ToTable("PostMedia");
+                });
+
+            modelBuilder.Entity("BSkyClone.Models.PostVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasDefaultValueSql("(newsequentialid())");
+
+                    b.Property<string>("AltTextsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Cid")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Content")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("(getutcdate())");
+
+                    b.Property<string>("FacetsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("PostId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex(new[] { "PostId", "VersionNumber" }, "IX_PostVersions_PostId_VersionNumber")
+                        .IsUnique();
+
+                    b.ToTable("PostVersions");
                 });
 
             modelBuilder.Entity("BSkyClone.Models.ProfileLink", b =>
@@ -2437,6 +2479,18 @@ namespace BSkyClone.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("FK_MediaPost");
+
+                    b.Navigation("Post");
+                });
+
+            modelBuilder.Entity("BSkyClone.Models.PostVersion", b =>
+                {
+                    b.HasOne("BSkyClone.Models.Post", "Post")
+                        .WithMany()
+                        .HasForeignKey("PostId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_PostVersion_Post");
 
                     b.Navigation("Post");
                 });

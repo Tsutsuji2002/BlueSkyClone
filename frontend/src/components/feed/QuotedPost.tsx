@@ -13,6 +13,7 @@ import { BsPatchCheckFill } from 'react-icons/bs';
 import { useNavigate } from 'react-router-dom';
 import { cn } from '../../utils/classNames';
 import { formatThreadNumber, getPostThreadBadge } from '../../utils/threadNumbering';
+import PostVersionsModal from '../../modals/PostVersionsModal';
 
 interface QuotedPostProps {
     post: Post;
@@ -22,6 +23,7 @@ interface QuotedPostProps {
 const QuotedPost: React.FC<QuotedPostProps> = ({ post, isCard = true }) => {
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
+    const [showVersions, setShowVersions] = React.useState(false);
 
     const handleQuoteClick = (e: React.MouseEvent) => {
         e.stopPropagation();
@@ -74,6 +76,19 @@ const QuotedPost: React.FC<QuotedPostProps> = ({ post, isCard = true }) => {
                         <span className="text-gray-500 dark:text-dark-text-secondary flex-shrink-0">
                             {formatPostDate(post.createdAt, i18n.language)}
                         </span>
+                        {post.editedAt && (
+                            <button
+                                type="button"
+                                data-testid="editedBadge"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    setShowVersions(true);
+                                }}
+                                className="ml-1 inline-flex items-center gap-0.5 text-[11px] font-medium text-[#405168] dark:text-[#8798B0] hover:underline flex-shrink-0 cursor-pointer"
+                            >
+                                <span>· {t('post.edited', 'Edited')}</span>
+                            </button>
+                        )}
                         {(() => {
                             const quoteBadge = getPostThreadBadge(post);
                             if (!quoteBadge || quoteBadge.total <= 1) return null;
@@ -131,6 +146,14 @@ const QuotedPost: React.FC<QuotedPostProps> = ({ post, isCard = true }) => {
                    <p className="text-[13px] text-gray-400 italic">{t('post.unable_to_load_content', 'Content unavailable')}</p>
                 )}
             </div>
+            {showVersions && (
+                <PostVersionsModal
+                    isOpen={showVersions}
+                    onClose={() => setShowVersions(false)}
+                    postUri={post.uri}
+                    postId={post.id}
+                />
+            )}
         </div>
     );
 };

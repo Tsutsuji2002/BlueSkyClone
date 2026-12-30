@@ -477,7 +477,7 @@ export const fetchUserPostsStreaming = (
 
 export const updatePost = createAsyncThunk(
     'posts/updatePost',
-    async ({ id, content, mediaFiles, videoFile, linkPreview, gifUrl, existingMediaIdsToKeep, labels, quotePostId }: { id: string; content: string; mediaFiles?: File[]; videoFile?: File; linkPreview?: any; gifUrl?: string; existingMediaIdsToKeep?: string[]; labels?: string[]; quotePostId?: string }, { rejectWithValue }) => {
+    async ({ id, content, mediaFiles, videoFile, linkPreview, gifUrl, existingMediaIdsToKeep, labels, quotePostId, altTexts }: { id: string; content: string; mediaFiles?: File[]; videoFile?: File; linkPreview?: any; gifUrl?: string; existingMediaIdsToKeep?: string[]; labels?: string[]; quotePostId?: string; altTexts?: string[] }, { rejectWithValue }) => {
         try {
             const formData = new FormData();
             formData.append('Content', content);
@@ -486,6 +486,9 @@ export const updatePost = createAsyncThunk(
             }
             if (existingMediaIdsToKeep && existingMediaIdsToKeep.length > 0) {
                 existingMediaIdsToKeep.forEach(id => formData.append('ExistingMediaIdsToKeep', id));
+            }
+            if (altTexts && altTexts.length > 0) {
+                altTexts.forEach(alt => formData.append('AltTexts', alt ?? ''));
             }
             if (videoFile) {
                 formData.append('Video', videoFile);
@@ -1776,9 +1779,16 @@ const postsSlice = createSlice({
                 state.isLoading = false;
                 const updatedPost = action.payload;
                 const updateInArray = (arr: Post[]) => {
-                    const index = arr.findIndex(p => p.id === updatedPost.id);
-                    if (index !== -1) {
-                        arr[index] = { ...arr[index], ...updatedPost };
+                    for (let i = 0; i < arr.length; i++) {
+                        if (arr[i].id === updatedPost.id || (updatedPost.uri && arr[i].uri === updatedPost.uri)) {
+                            arr[i] = { ...arr[i], ...updatedPost };
+                        }
+                        if (arr[i].quotePost && (arr[i].quotePost!.id === updatedPost.id || (updatedPost.uri && arr[i].quotePost!.uri === updatedPost.uri))) {
+                            arr[i].quotePost = { ...arr[i].quotePost!, ...updatedPost };
+                        }
+                        if (arr[i].parentPost && (arr[i].parentPost!.id === updatedPost.id || (updatedPost.uri && arr[i].parentPost!.uri === updatedPost.uri))) {
+                            arr[i].parentPost = { ...arr[i].parentPost!, ...updatedPost };
+                        }
                     }
                 };
                 updateInArray(state.posts);

@@ -33,6 +33,7 @@ public class PostDto
     public string? Content { get; set; }
     public List<FacetDto> Facets { get; set; } = new();
     public DateTime? CreatedAt { get; set; }
+    public DateTime? EditedAt { get; set; }
     public AuthorDto Author { get; set; } = null!;
     public List<string> ImageUrls { get; set; } = new();
     public List<MediaDto> Media { get; set; } = new();
@@ -257,6 +258,17 @@ public class TrackPostViewRequest
 {
     public string? PostId { get; set; }
     public string? Uri { get; set; }
+}
+
+public class PostVersionDto
+{
+    public int VersionNumber { get; set; }
+    public string? Content { get; set; }
+    public List<FacetDto> Facets { get; set; } = new();
+    public List<string> AltTexts { get; set; } = new();
+    public DateTime? CreatedAt { get; set; }
+    public bool IsCurrent { get; set; }
+    public string? Cid { get; set; }
 }
 
 

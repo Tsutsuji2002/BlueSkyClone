@@ -55,6 +55,8 @@ public partial class BSkyDbContext : DbContext
 
     public virtual DbSet<PostDraft> PostDrafts { get; set; }
 
+    public virtual DbSet<PostVersion> PostVersions { get; set; }
+
     public virtual DbSet<Repost> Reposts { get; set; }
 
     public virtual DbSet<User> Users { get; set; }
@@ -848,6 +850,26 @@ public partial class BSkyDbContext : DbContext
                 .HasForeignKey(d => d.UserId)
                 .OnDelete(DeleteBehavior.Cascade)
                 .HasConstraintName("FK_PostDraftUser");
+        });
+
+        modelBuilder.Entity<PostVersion>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasDefaultValueSql("(newsequentialid())");
+            entity.Property(e => e.VersionNumber).IsRequired();
+            entity.Property(e => e.Content).HasColumnType("nvarchar(max)");
+            entity.Property(e => e.FacetsJson).HasColumnType("nvarchar(max)");
+            entity.Property(e => e.AltTextsJson).HasColumnType("nvarchar(max)");
+            entity.Property(e => e.Cid).HasMaxLength(200);
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("(getutcdate())");
+
+            entity.HasIndex(e => new { e.PostId, e.VersionNumber }, "IX_PostVersions_PostId_VersionNumber").IsUnique();
+
+            entity.HasOne(d => d.Post)
+                .WithMany()
+                .HasForeignKey(d => d.PostId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_PostVersion_Post");
         });
 
         modelBuilder.Entity<ModerationNotice>(entity =>

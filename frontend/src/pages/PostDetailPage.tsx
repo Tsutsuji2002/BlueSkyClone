@@ -90,6 +90,8 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { formatHandleText } from '../utils/identity';
 import { getDynamicBatchSize } from '../utils/pagination';
 import { computeSelfThreadMap, formatThreadNumber, getPostMapKey, getPostThreadBadge, ThreadBadge } from '../utils/threadNumbering';
+import { canEditPost, formatEditCountdown, getEditRemainingMs } from '../utils/postEditing';
+import PostVersionsModal from '../modals/PostVersionsModal';
 
 import {
     FiAnchor,
@@ -327,6 +329,8 @@ const PostDetailPage: React.FC = () => {
     }, [ancestors, post, replies]);
 
     const [showDeleteConfirm, setShowDeleteConfirm] = React.useState(false);
+    const [showVersionsModal, setShowVersionsModal] = React.useState(false);
+    const [editClock, setEditClock] = React.useState(() => Date.now());
     const [isInteractionModalOpen, setIsInteractionModalOpen] = React.useState(false);
     const [showViewCountInfo, setShowViewCountInfo] = React.useState(false);
     const [isUnmuted, setIsUnmuted] = React.useState(false);
@@ -365,6 +369,14 @@ const PostDetailPage: React.FC = () => {
         (currentUser.did && post.author.did && currentUser.did === post.author.did) ||
         (currentUser.handle && post.author.handle && currentUser.handle === post.author.handle)
     );
+
+    React.useEffect(() => {
+        if (!post || !isOwnPost || post.editedAt) return;
+        const remaining = getEditRemainingMs(post, Date.now());
+        if (remaining <= 0) return;
+        const timer = window.setInterval(() => setEditClock(Date.now()), 1000);
+        return () => window.clearInterval(timer);
+    }, [post?.id, post?.createdAt, post?.editedAt, isOwnPost]);
 
     const handleToggleMuteThread = async () => {
         if (!currentUser) {
@@ -731,6 +743,16 @@ const PostDetailPage: React.FC = () => {
     ];
 
     const moreDropdownItems: DropdownItem[] = isOwnPost ? [
+        ...(canEditPost(post, isOwnPost, editClock) ? [{
+            id: 'edit-post',
+            testId: 'postDropdownEditBtn',
+            label: t('post.edit_countdown', {
+                time: formatEditCountdown(getEditRemainingMs(post, editClock)),
+                defaultValue: `Edit post · ${formatEditCountdown(getEditRemainingMs(post, editClock))}`,
+            }),
+            icon: <FiEdit size={16} />,
+            onClick: () => dispatch(openEditPost(post)),
+        }] : []),
         {
             id: 'pin',
             testId: 'pinPostBtn',
@@ -1177,6 +1199,18 @@ const PostDetailPage: React.FC = () => {
                         {' · '}
                         {new Date(post.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                     </span>
+                    {post.editedAt && (
+                        <button
+                            type="button"
+                            data-testid="editedBadge"
+                            onClick={() => setShowVersionsModal(true)}
+                            className="inline-flex items-center gap-1 text-[13.1px] font-medium text-[#405168] dark:text-[#8798B0] hover:underline cursor-pointer"
+                        >
+                            <span>·</span>
+                            <FiEdit size={12} />
+                            <span>{t('post.edited', 'Edited')}</span>
+                        </button>
+                    )}
                     <button
                         type="button"
                         className={cn(
@@ -1656,6 +1690,15 @@ const PostDetailPage: React.FC = () => {
                     </div>
                 )}
             </div>
+
+            {showVersionsModal && post && (
+                <PostVersionsModal
+                    isOpen={showVersionsModal}
+                    onClose={() => setShowVersionsModal(false)}
+                    postUri={post.uri}
+                    postId={post.id}
+                />
+            )}
 
             <ConfirmModal
                 isOpen={showDeleteConfirm}
