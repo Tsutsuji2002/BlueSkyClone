@@ -65,6 +65,7 @@ const CreatePostModal: React.FC = () => {
     const [editingImageIndex, setEditingImageIndex] = useState<number | null>(null);
     const [mentionSearch, setMentionSearch] = useState('');
     const [mentionRange, setMentionRange] = useState<{ start: number, end: number } | null>(null);
+    const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
 
     // Interaction & Language Settings
     const authSettings = useAppSelector((state) => state.auth.settings);
@@ -92,6 +93,39 @@ const CreatePostModal: React.FC = () => {
     const draftCount = draftsData?.drafts?.length ?? 0;
 
     const { results: mentionResults, isLoading: isMentionLoading } = useUserSearch(mentionSearch);
+
+    useEffect(() => {
+        setMentionActiveIndex(0);
+    }, [mentionSearch, mentionResults.length]);
+
+    const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (!mentionRange || mentionResults.length === 0) return;
+
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setMentionActiveIndex((prev) => (prev + 1) % mentionResults.length);
+            return;
+        }
+        if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setMentionActiveIndex((prev) => (prev - 1 + mentionResults.length) % mentionResults.length);
+            return;
+        }
+        if (e.key === 'Enter' || e.key === 'Tab') {
+            const picked = mentionResults[mentionActiveIndex] ?? mentionResults[0];
+            if (picked) {
+                e.preventDefault();
+                handleMentionSelect(picked);
+            }
+            return;
+        }
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            setMentionSearch('');
+            setMentionRange(null);
+        }
+    };
 
     const fileInputRef = useRef<HTMLInputElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -628,8 +662,8 @@ const CreatePostModal: React.FC = () => {
                             disabled={isPostLoading}
                             className={cn(
                                 "text-[15px] font-bold transition-colors",
-                                isPostLoading 
-                                    ? "text-gray-400 cursor-not-allowed" 
+                                isPostLoading
+                                    ? "text-gray-400 cursor-not-allowed"
                                     : "text-[#1d9bf0] hover:text-[#60b8f5]"
                             )}
                         >
@@ -657,7 +691,7 @@ const CreatePostModal: React.FC = () => {
                                 <div className="flex items-center gap-2 text-sm text-gray-500 animate-pulse">
                                     <div className="w-4 h-4 rounded-full border-2 border-[#1d9bf0] border-t-transparent animate-spin" />
                                     <span>
-                                        {isPostLoading 
+                                        {isPostLoading
                                             ? (isEditing ? t('common.saving', 'Saving…') : t('common.posting', 'Posting…'))
                                             : t('post.video_processing')
                                         }
@@ -701,6 +735,7 @@ const CreatePostModal: React.FC = () => {
                                     ref={textareaRef}
                                     value={content}
                                     onChange={handleContentChange}
+                                    onKeyDown={handleTextareaKeyDown}
                                     placeholder={t('common.whats_new', "What's up?")}
                                     className="w-full min-h-[120px] py-2 text-[20px] bg-transparent border-none resize-none focus:outline-none text-gray-900 dark:text-white placeholder-gray-500"
                                     autoFocus
@@ -735,6 +770,8 @@ const CreatePostModal: React.FC = () => {
                                         users={mentionResults}
                                         isLoading={isMentionLoading}
                                         onSelect={handleMentionSelect}
+                                        activeIndex={mentionActiveIndex}
+                                        onHoverIndex={setMentionActiveIndex}
                                     />
                                 )}
 
@@ -764,11 +801,11 @@ const CreatePostModal: React.FC = () => {
                                         >
                                             <FiX size={16} />
                                         </button>
-                                        
+
                                         {/* Special handling for chat invite links */}
                                         {(linkPreview.url.includes('/chat/') || linkPreview.url.includes('/messages/join/')) ? (
                                             <div className="p-0">
-                                                <InvitePreviewCard 
+                                                <InvitePreviewCard
                                                     participants={createPostState.chatMetadata?.participants || []}
                                                     inviteLink={linkPreview.url}
                                                     name={createPostState.chatMetadata?.groupName || linkPreview.title}

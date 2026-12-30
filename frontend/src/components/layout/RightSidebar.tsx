@@ -26,7 +26,11 @@ const RightSidebar: React.FC = () => {
     const [results, setResults] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
     const [showResults, setShowResults] = useState(false);
+    const [activeIndex, setActiveIndex] = useState(-1);
+    const [isSearchFocused, setIsSearchFocused] = useState(false);
     const searchRef = useRef<HTMLDivElement>(null);
+    const inputRef = useRef<HTMLInputElement>(null);
+    const resultItemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
     const { user, isAuthenticated } = useAppSelector((state: RootState) => state.auth);
     const dispatch = useAppDispatch();
@@ -100,6 +104,58 @@ const RightSidebar: React.FC = () => {
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
+    // Reset keyboard highlight whenever results or query change
+    useEffect(() => {
+        setActiveIndex(-1);
+    }, [searchQuery, results]);
+
+    // Auto-scroll active search result into view
+    useEffect(() => {
+        if (activeIndex >= 0 && resultItemRefs.current[activeIndex]) {
+            resultItemRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
+        }
+    }, [activeIndex]);
+
+    // Global '/' shortcut to jump straight to search
+    useEffect(() => {
+        const handleGlobalKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+
+            const target = (e.target as HTMLElement | null) || (document.activeElement as HTMLElement | null);
+            const tag = target?.tagName?.toLowerCase();
+            if (
+                tag === 'input' ||
+                tag === 'textarea' ||
+                tag === 'select' ||
+                target?.isContentEditable
+            ) {
+                return;
+            }
+
+            if (inputRef.current && inputRef.current.offsetParent !== null) {
+                e.preventDefault();
+                inputRef.current.focus();
+                inputRef.current.select();
+                setShowResults(true);
+                return;
+            }
+
+            // Fallback for narrow viewports where RightSidebar is hidden
+            const pageInputs = Array.from(
+                document.querySelectorAll<HTMLInputElement>('input[data-search-input="true"]')
+            );
+            const visibleInput = pageInputs.find((el) => el.offsetParent !== null);
+            if (visibleInput) {
+                e.preventDefault();
+                visibleInput.focus();
+                visibleInput.select();
+            }
+        };
+
+        window.addEventListener('keydown', handleGlobalKeyDown);
+        return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+    }, []);
+
     // Memoized result click handler
     const handleResultClick = useCallback((result: any) => {
         if (result._type === 'feed') {
@@ -109,15 +165,49 @@ const RightSidebar: React.FC = () => {
         }
         setSearchQuery('');
         setShowResults(false);
+        setActiveIndex(-1);
     }, [navigate]);
 
     // Memoized keyboard handler
-    const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-        if (e.key === 'Enter' && searchQuery.trim()) {
-            navigate(`/search?q=${encodeURIComponent(searchQuery)}`);
+    const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
             setShowResults(false);
+            setActiveIndex(-1);
+            inputRef.current?.blur();
+            return;
         }
-    }, [searchQuery, navigate]);
+
+        if (e.key === 'ArrowDown') {
+            if (!showResults) setShowResults(true);
+            if (results.length > 0) {
+                e.preventDefault();
+                setActiveIndex((prev) => (prev < results.length - 1 ? prev + 1 : -1));
+            }
+            return;
+        }
+
+        if (e.key === 'ArrowUp') {
+            if (results.length > 0) {
+                e.preventDefault();
+                setActiveIndex((prev) => (prev > -1 ? prev - 1 : results.length - 1));
+            }
+            return;
+        }
+
+        if (e.key === 'Enter') {
+            if (showResults && activeIndex >= 0 && results[activeIndex]) {
+                e.preventDefault();
+                handleResultClick(results[activeIndex]);
+                return;
+            }
+            if (searchQuery.trim()) {
+                navigate(`/search?q=${encodeURIComponent(searchQuery)}`);
+                setShowResults(false);
+                setActiveIndex(-1);
+            }
+        }
+    }, [searchQuery, navigate, showResults, results, activeIndex, handleResultClick]);
 
     const { feeds, subscribedFeeds, pinnedFeedIds, isLoading: feedsLoading } = useAppSelector((state: RootState) => state.feeds);
 
@@ -189,12 +279,23 @@ const RightSidebar: React.FC = () => {
 
         if (results.length > 0) {
             return (
-                <div className="py-2">
-                    {results.map((result) => (
+                <div className="py-2" role="listbox" aria-label="Search suggestions">
+                    {results.map((result, idx) => {
+                        const isActive = idx === activeIndex;
+                        return (
                         <button
                             key={result.id}
+                            ref={(el) => { resultItemRefs.current[idx] = el; }}
+                            role="option"
+                            aria-selected={isActive}
+                            onMouseEnter={() => setActiveIndex(idx)}
                             onClick={() => handleResultClick(result)}
-                            className="w-full flex items-center gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-dark-surface transition-colors text-left"
+                            className={cn(
+                                "w-full flex items-center gap-3 px-4 py-3 transition-colors text-left",
+                                isActive
+                                    ? "bg-[#EFF2F6] dark:bg-dark-surface"
+                                    : "hover:bg-gray-50 dark:hover:bg-dark-surface"
+                            )}
                         >
                             {result._type === 'feed' ? (
                                 <div className="w-10 h-10 rounded-lg bg-primary-100 dark:bg-primary-900/30 flex items-center justify-center text-primary-600 dark:text-primary-400 font-bold text-xl">
@@ -236,7 +337,8 @@ const RightSidebar: React.FC = () => {
                                 </p>
                             </div>
                         </button>
-                    ))}
+                        );
+                    })}
                 </div>
             );
         }
@@ -251,7 +353,7 @@ const RightSidebar: React.FC = () => {
         }
 
         return null;
-    }, [loading, results, searchQuery, handleResultClick, navigate, t]);
+    }, [loading, results, searchQuery, handleResultClick, navigate, t, activeIndex]);
     return (
         <div className={cn(
             "flex flex-col gap-[16px] w-full h-screen sticky top-0 overflow-y-auto no-scrollbar",
@@ -266,6 +368,8 @@ const RightSidebar: React.FC = () => {
                         </svg>
                     </div>
                     <input
+                        ref={inputRef}
+                        data-search-input="true"
                         type="text"
                         placeholder={t('nav.search', { defaultValue: 'Search' })}
                         value={searchQuery}
@@ -273,10 +377,22 @@ const RightSidebar: React.FC = () => {
                             setSearchQuery(e.target.value);
                             setShowResults(true);
                         }}
-                        onFocus={() => setShowResults(true)}
+                        onFocus={() => {
+                            setShowResults(true);
+                            setIsSearchFocused(true);
+                        }}
+                        onBlur={() => setIsSearchFocused(false)}
                         onKeyDown={handleKeyDown}
                         className="relative z-20 flex-1 text-[15px] tracking-[0px] text-black dark:text-white py-[11px] px-[4px] leading-[18px] min-w-0 my-[2px] bg-transparent border-none outline-none placeholder-[#667B99]"
                     />
+                    {!searchQuery && !isSearchFocused && (
+                        <kbd
+                            aria-hidden="true"
+                            className="z-20 pointer-events-none select-none px-1.5 py-0.5 text-[11px] font-semibold leading-none text-[#667B99] bg-white/80 dark:bg-dark-bg border border-[#dce2ea] dark:border-dark-border rounded-[5px]"
+                        >
+                            /
+                        </kbd>
+                    )}
                     {searchQuery && (
                         <button onClick={clearSearch} className="z-20 text-gray-500 dark:text-[#667b99] hover:text-gray-700 dark:hover:text-white">
                             <FiX size={16} />

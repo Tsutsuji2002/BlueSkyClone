@@ -135,7 +135,41 @@ const ReplyModal: React.FC = () => {
     const [isInteractionModalOpen, setIsInteractionModalOpen] = useState(false);
     const [mentionSearch, setMentionSearch] = useState('');
     const [mentionRange, setMentionRange] = useState<{ start: number; end: number } | null>(null);
+    const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
     const { results: mentionResults, isLoading: isMentionLoading } = useUserSearch(mentionSearch);
+
+    useEffect(() => {
+        setMentionActiveIndex(0);
+    }, [mentionSearch, mentionResults.length]);
+
+    const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (!mentionRange || mentionResults.length === 0) return;
+
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setMentionActiveIndex((prev) => (prev + 1) % mentionResults.length);
+            return;
+        }
+        if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setMentionActiveIndex((prev) => (prev - 1 + mentionResults.length) % mentionResults.length);
+            return;
+        }
+        if (e.key === 'Enter' || e.key === 'Tab') {
+            const picked = mentionResults[mentionActiveIndex] ?? mentionResults[0];
+            if (picked) {
+                e.preventDefault();
+                handleMentionSelect(picked);
+            }
+            return;
+        }
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            setMentionSearch('');
+            setMentionRange(null);
+        }
+    };
 
     // Language
     const uiLanguage = useAppSelector((s: RootState) => (s as any).language?.appLanguage) || i18n.language || 'en';
@@ -375,6 +409,7 @@ const ReplyModal: React.FC = () => {
                                     ref={textareaRef}
                                     value={content}
                                     onChange={handleContentChange}
+                                    onKeyDown={handleTextareaKeyDown}
                                     placeholder="Write your reply"
                                     className="w-full text-[18px] bg-transparent border-none resize-none focus:outline-none text-dark-text placeholder-dark-text-secondary min-h-[56px] leading-[1.35]"
                                     autoFocus
@@ -382,7 +417,13 @@ const ReplyModal: React.FC = () => {
                                 />
 
                                 {mentionRange && (
-                                    <MentionSuggester users={mentionResults} isLoading={isMentionLoading} onSelect={handleMentionSelect} />
+                                    <MentionSuggester
+                                        users={mentionResults}
+                                        isLoading={isMentionLoading}
+                                        onSelect={handleMentionSelect}
+                                        activeIndex={mentionActiveIndex}
+                                        onHoverIndex={setMentionActiveIndex}
+                                    />
                                 )}
 
                                 {/* Interaction Settings */}

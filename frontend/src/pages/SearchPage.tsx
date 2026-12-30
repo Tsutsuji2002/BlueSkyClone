@@ -236,6 +236,7 @@ const SearchPage: React.FC = () => {
                             <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 focus-within:text-primary-500 transition-colors" size={18} />
                             <input
                                 type="text"
+                                data-search-input="true"
                                 value={inputValue}
                                 onChange={(e) => {
                                     setInputValue(e.target.value);
@@ -344,6 +345,7 @@ const SearchPage: React.FC = () => {
                         <FiSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-primary-500 transition-colors" size={18} />
                         <input
                             type="text"
+                            data-search-input="true"
                             value={inputValue}
                             onChange={(e) => setInputValue(e.target.value)}
                             placeholder={t('explore.search_placeholder', { defaultValue: 'Search' })}
