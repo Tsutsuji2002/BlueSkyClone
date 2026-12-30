@@ -3,6 +3,7 @@ import { useAppDispatch } from '../hooks/useAppDispatch';
 import { useAppSelector } from '../hooks/useAppSelector';
 import { closeCreatePost, closeEditPost, closeQuote } from '../redux/slices/modalsSlice';
 import { createPost, updatePost } from '../redux/slices/postsSlice';
+import { postApi } from '../redux/api/postApi';
 import { showToast } from '../redux/slices/toastSlice';
 
 import Button from '../components/common/Button';
@@ -534,7 +535,7 @@ const CreatePostModal: React.FC = () => {
                 ];
                 const altTexts = images.map(img => img.alt || '');
 
-                await dispatch(updatePost({
+                const updated = await dispatch(updatePost({
                     id: postToEdit.tid || postToEdit.id,
                     content,
                     linkPreview: linkPreview || undefined,
@@ -542,6 +543,12 @@ const CreatePostModal: React.FC = () => {
                     altTexts: altTexts.length > 0 ? altTexts : undefined,
                     labels: labels.length > 0 ? labels : undefined,
                 })).unwrap();
+                dispatch(postApi.util.invalidateTags([
+                    ...(updated?.uri ? [{ type: 'Post' as const, id: updated.uri }] : []),
+                    { type: 'Post' as const, id: 'DETAILS' },
+                    { type: 'Feed' as const, id: 'TIMELINE' },
+                    { type: 'Feed' as const, id: 'USER_POSTS' },
+                ]));
                 dispatch(showToast({ message: t('post.updated_success', 'Post updated successfully'), type: 'success' }));
             } else {
                 const mediaFiles = images.filter(img => img.file).map(img => img.file as File);
@@ -610,7 +617,8 @@ const CreatePostModal: React.FC = () => {
             performClose();
         } catch (error: any) {
             setIsPublishingThread(false);
-            dispatch(showToast({ message: error.message || t('common.failed_to_create'), type: 'error' }));
+            const errMsg = typeof error === 'string' ? error : error?.message;
+            dispatch(showToast({ message: errMsg || t('common.failed_to_create'), type: 'error' }));
         }
     };
 
@@ -819,7 +827,9 @@ const CreatePostModal: React.FC = () => {
                                     {isEditing ? t('common.saving', 'Saving…') : t('common.posting', 'Posting…')}
                                 </p>
                                 <p className="text-[13px] text-gray-500 dark:text-gray-400">
-                                    {t('post.processing_image', 'Processing image, please wait...')}
+                                    {isEditing
+                                        ? t('post.updating_post', 'Updating your post...')
+                                        : t('post.processing_image', 'Processing image, please wait...')}
                                 </p>
                             </div>
                         </div>

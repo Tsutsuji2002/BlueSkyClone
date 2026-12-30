@@ -191,6 +191,7 @@ const PostDetailPage: React.FC = () => {
     }, [threadData, targetPostFromApi, postId]) as Post;
 
     const posts = useAppSelector((state: RootState) => state.posts.threadPosts);
+    const feedPosts = useAppSelector((state: RootState) => state.posts.posts);
     const isRepliesLoading = isThreadLoading || isThreadFetching;
     
     const [toggleLikeMutation] = useToggleLikeMutation();
@@ -212,14 +213,40 @@ const PostDetailPage: React.FC = () => {
     const sortOrder = settings?.sortReplies || 'top';
     const treeViewEnabled = settings?.treeView || false;
 
+    const editedOverlay = React.useMemo(() => {
+        if (!postData) return null;
+        const targetUri = postData.uri?.toLowerCase();
+        const targetId = postData.id?.toLowerCase();
+        const targetTid = postData.tid?.toLowerCase();
+        const matches = (p: Post) =>
+            (targetUri && p.uri?.toLowerCase() === targetUri) ||
+            (targetId && p.id?.toLowerCase() === targetId) ||
+            (targetTid && p.tid?.toLowerCase() === targetTid);
+        return posts.find(p => p.editedAt && matches(p)) ||
+               feedPosts.find(p => p.editedAt && matches(p)) ||
+               null;
+    }, [postData, posts, feedPosts]);
+
     const post = React.useMemo(() => {
         if (!postData) return null;
-        if (!interactionTruth) return postData;
+        let merged = postData;
+        if (editedOverlay && (!merged.editedAt || new Date(editedOverlay.editedAt!).getTime() >= new Date(merged.editedAt).getTime())) {
+            merged = {
+                ...merged,
+                content: editedOverlay.content,
+                facets: editedOverlay.facets,
+                media: editedOverlay.media ?? merged.media,
+                images: editedOverlay.images ?? merged.images,
+                editedAt: editedOverlay.editedAt,
+                cid: editedOverlay.cid ?? merged.cid,
+            };
+        }
+        if (!interactionTruth) return merged;
         return {
-            ...postData,
+            ...merged,
             ...interactionTruth
         };
-    }, [postData, interactionTruth]) as Post;
+    }, [postData, editedOverlay, interactionTruth]) as Post;
 
     const pageTitle = handle ? `${t('post.post_by', 'Post by')} @${handle}` : t('post.title');
 

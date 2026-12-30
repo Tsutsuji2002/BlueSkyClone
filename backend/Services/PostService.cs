@@ -2603,6 +2603,12 @@ public class PostService : IPostService
                     if (remoteEditedAt.HasValue)
                     {
                         post.EditedAt = remoteEditedAt.Value;
+                        var mappedEdited = MapBlueskyPost(remotePost);
+                        if (mappedEdited != null)
+                        {
+                            post.Content = mappedEdited.Content ?? post.Content;
+                            post.Facets = mappedEdited.Facets;
+                        }
                     }
                 }
 
@@ -4296,20 +4302,25 @@ public class PostService : IPostService
                                 new KeyValuePair<string, string?>("rkey", rkey)
                             },
                             token: bskyToken,
-                            method: "GET"
+                            method: "GET",
+                            userId: userId
                         );
 
                         if (getRes.Success && !string.IsNullOrWhiteSpace(getRes.Content))
                         {
-                            var node = Newtonsoft.Json.Linq.JObject.Parse(getRes.Content);
-                            if (node["value"] is Newtonsoft.Json.Linq.JObject existingRecord)
+                            // Use System.Text.Json.Nodes so XrpcProxyService serializes a valid JSON payload
+                            var rootNode = System.Text.Json.Nodes.JsonNode.Parse(getRes.Content)?.AsObject();
+                            var swapCid = rootNode?["cid"]?.GetValue<string>();
+                            var existingRecord = rootNode?["value"]?.AsObject();
+
+                            if (existingRecord != null)
                             {
                                 existingRecord["text"] = post.Content ?? "";
                                 existingRecord["editedAt"] = editedAtUtc.ToString("O");
 
                                 if (!string.IsNullOrEmpty(post.FacetsJson))
                                 {
-                                    existingRecord["facets"] = Newtonsoft.Json.Linq.JArray.Parse(post.FacetsJson);
+                                    existingRecord["facets"] = System.Text.Json.Nodes.JsonNode.Parse(post.FacetsJson);
                                 }
                                 else
                                 {
@@ -4318,14 +4329,14 @@ public class PostService : IPostService
 
                                 // Update alt texts on existing image blobs without mutating media refs
                                 var altList = request.AltTexts ?? new List<string>();
-                                if (existingRecord["embed"] is Newtonsoft.Json.Linq.JObject embedObj)
+                                if (existingRecord["embed"] is System.Text.Json.Nodes.JsonObject embedObj)
                                 {
-                                    var imgsToken = embedObj["images"] ?? embedObj["media"]?["images"];
-                                    if (imgsToken is Newtonsoft.Json.Linq.JArray imgsArr)
+                                    var imgsNode = embedObj["images"] ?? embedObj["media"]?["images"];
+                                    if (imgsNode is System.Text.Json.Nodes.JsonArray imgsArr)
                                     {
                                         for (int i = 0; i < imgsArr.Count && i < altList.Count; i++)
                                         {
-                                            if (imgsArr[i] is Newtonsoft.Json.Linq.JObject imgObj)
+                                            if (imgsArr[i] is System.Text.Json.Nodes.JsonObject imgObj)
                                             {
                                                 imgObj["alt"] = altList[i] ?? "";
                                             }
@@ -4333,13 +4344,23 @@ public class PostService : IPostService
                                     }
                                 }
 
-                                var putBody = new
-                                {
-                                    repo = author.Did,
-                                    collection = "app.bsky.feed.post",
-                                    rkey = rkey,
-                                    record = existingRecord
-                                };
+                                object BuildPutBody(System.Text.Json.Nodes.JsonObject rec) =>
+                                    !string.IsNullOrEmpty(swapCid)
+                                        ? new
+                                        {
+                                            repo = author.Did,
+                                            collection = "app.bsky.feed.post",
+                                            rkey = rkey,
+                                            swapRecord = swapCid,
+                                            record = rec
+                                        }
+                                        : new
+                                        {
+                                            repo = author.Did,
+                                            collection = "app.bsky.feed.post",
+                                            rkey = rkey,
+                                            record = rec
+                                        };
 
                                 var putRes = await _xrpcProxy.ProxyRequestAsync(
                                     did: author.Did,
@@ -4347,10 +4368,43 @@ public class PostService : IPostService
                                     queryParams: Enumerable.Empty<KeyValuePair<string, string?>>(),
                                     token: bskyToken,
                                     method: "POST",
-                                    body: putBody
+                                    body: BuildPutBody(existingRecord),
+                                    userId: userId
                                 );
 
-                                if (!putRes.Success)
+                                // If PDS rejects the extra editedAt field strictly, retry once without editedAt
+                                if (!putRes.Success && putRes.StatusCode == 400 &&
+                                    (putRes.Content?.Contains("editedAt", StringComparison.OrdinalIgnoreCase) == true ||
+                                     putRes.Content?.Contains("InvalidRecord", StringComparison.OrdinalIgnoreCase) == true))
+                                {
+                                    _logger.LogWarning("[UpdatePostAsync] PDS rejected editedAt ({Status}): {Body}. Retrying putRecord without editedAt.", putRes.StatusCode, putRes.Content);
+                                    existingRecord.Remove("editedAt");
+                                    putRes = await _xrpcProxy.ProxyRequestAsync(
+                                        did: author.Did,
+                                        nsid: "com.atproto.repo.putRecord",
+                                        queryParams: Enumerable.Empty<KeyValuePair<string, string?>>(),
+                                        token: bskyToken,
+                                        method: "POST",
+                                        body: BuildPutBody(existingRecord),
+                                        userId: userId
+                                    );
+                                }
+
+                                if (putRes.Success && !string.IsNullOrWhiteSpace(putRes.Content))
+                                {
+                                    try
+                                    {
+                                        var putNode = System.Text.Json.Nodes.JsonNode.Parse(putRes.Content)?.AsObject();
+                                        var newCid = putNode?["cid"]?.GetValue<string>();
+                                        if (!string.IsNullOrEmpty(newCid))
+                                        {
+                                            post.Cid = newCid;
+                                            await _unitOfWork.CompleteAsync();
+                                        }
+                                    }
+                                    catch { }
+                                }
+                                else
                                 {
                                     _logger.LogWarning("[UpdatePostAsync] Remote putRecord returned {Status}: {Body}", putRes.StatusCode, putRes.Content);
                                 }
