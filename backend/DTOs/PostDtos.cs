@@ -46,6 +46,14 @@ public class PostDto
     /// Private author-only view count. Always null when viewer is not the post author.
     /// </summary>
     public int? ViewCount { get; set; }
+    /// <summary>
+    /// 1-indexed position of this post inside a contiguous OP self-thread (from ATProto opThreadPostIndex).
+    /// </summary>
+    public int? OpThreadPostIndex { get; set; }
+    /// <summary>
+    /// Total number of posts inside the contiguous OP self-thread (from ATProto opThreadPostCount).
+    /// </summary>
+    public int? OpThreadPostCount { get; set; }
     public string? ReplyToPostId { get; set; }
     public string? ReplyToHandle { get; set; }
     public string? RootPostId { get; set; }

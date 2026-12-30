@@ -741,6 +741,9 @@ public class PostService : IPostService
                 var postDto = MapBlueskyPost(postObj);
                 if (postDto == null) continue;
 
+                // app.bsky.feed.defs#feedViewPost may place OP thread metadata on the feed item or threadContext
+                TryApplyOpThreadMetadata(postDto, item);
+
                 // Map Reply context
                 if (item.TryGetProperty("reply", out var replyObj) && replyObj.ValueKind != JsonValueKind.Null)
                 {
@@ -954,12 +957,48 @@ public class PostService : IPostService
                 MapEmbedToDto(postDto, recEmbed);
             }
 
+            TryApplyOpThreadMetadata(postDto, postObj);
+
             return postDto;
         }
         catch (Exception ex)
         {
             _logger.LogWarning("Failed to map post object: {Err}", ex.Message);
             return null;
+        }
+    }
+
+    private static void TryApplyOpThreadMetadata(PostDto dto, JsonElement sourceObj)
+    {
+        if (sourceObj.ValueKind != JsonValueKind.Object) return;
+
+        if (sourceObj.TryGetProperty("opThreadPostIndex", out var idxProp) && idxProp.ValueKind == JsonValueKind.Number && idxProp.TryGetInt32(out var idx))
+        {
+            dto.OpThreadPostIndex = idx;
+        }
+        if (sourceObj.TryGetProperty("opThreadPostCount", out var cntProp) && cntProp.ValueKind == JsonValueKind.Number && cntProp.TryGetInt32(out var cnt))
+        {
+            dto.OpThreadPostCount = cnt;
+        }
+
+        if ((dto.OpThreadPostIndex == null || dto.OpThreadPostCount == null) &&
+            sourceObj.TryGetProperty("threadContext", out var ctxObj) &&
+            ctxObj.ValueKind == JsonValueKind.Object)
+        {
+            if (dto.OpThreadPostIndex == null &&
+                ctxObj.TryGetProperty("opThreadPostIndex", out var cIdx) &&
+                cIdx.ValueKind == JsonValueKind.Number &&
+                cIdx.TryGetInt32(out var cIdxVal))
+            {
+                dto.OpThreadPostIndex = cIdxVal;
+            }
+            if (dto.OpThreadPostCount == null &&
+                ctxObj.TryGetProperty("opThreadPostCount", out var cCnt) &&
+                cCnt.ValueKind == JsonValueKind.Number &&
+                cCnt.TryGetInt32(out var cCntVal))
+            {
+                dto.OpThreadPostCount = cCntVal;
+            }
         }
     }
 
@@ -2372,6 +2411,11 @@ public class PostService : IPostService
                 // Final Sync of boolean flags from Viewer state
                 post.IsLiked = post.Viewer?.Like != null || (pUriKey != null && likedPostUrisByUri.ContainsKey(pUriKey)) || likedPostUrisById.ContainsKey(post.Id);
                 post.IsReposted = post.Viewer?.Repost != null || (pUriKey != null && repostPostUrisByUri.ContainsKey(pUriKey)) || repostPostUrisById.ContainsKey(post.Id);
+
+                if (hasRemotePost)
+                {
+                    TryApplyOpThreadMetadata(post, remotePost);
+                }
 
                 // Strictly author-only private post view count hydration (stripped for all non-authors)
                 bool isViewerAuthor = viewerId != Guid.Empty && post.Author != null &&

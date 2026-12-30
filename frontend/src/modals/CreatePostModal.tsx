@@ -36,9 +36,7 @@ import InvitePreviewCard from '../components/messages/InvitePreviewCard';
 import { consumePendingComposerFiles } from '../utils/composerMedia';
 import {
     MAX_THREAD_SEGMENTS,
-    appendThreadNumber,
     formatThreadNumber,
-    getThreadNumberSuffix,
 } from '../utils/threadNumbering';
 
 const CreatePostModal: React.FC = () => {
@@ -477,7 +475,6 @@ const CreatePostModal: React.FC = () => {
     };
 
     const settings = useAppSelector((state) => state.auth.settings);
-    const enableThreadNumbering = settings?.enableThreadNumbering ?? false;
 
     const handleAddThreadSegment = () => {
         if (isEditing || threadSegments.length >= MAX_THREAD_SEGMENTS - 1) return;
@@ -506,7 +503,6 @@ const CreatePostModal: React.FC = () => {
 
         const nonEmptyFollowUps = isEditing ? [] : threadSegments.filter(seg => seg.trim().length > 0);
         const totalThreadPosts = 1 + nonEmptyFollowUps.length;
-        const shouldNumber = !isEditing && totalThreadPosts > 1 && enableThreadNumbering;
 
         try {
             if (isEditing && postToEdit) {
@@ -531,14 +527,13 @@ const CreatePostModal: React.FC = () => {
                 dispatch(showToast({ message: t('post.updated_success', 'Post updated successfully'), type: 'success' }));
             } else {
                 const mediaFiles = images.filter(img => img.file).map(img => img.file as File);
-                const firstContent = shouldNumber ? appendThreadNumber(content, 1, totalThreadPosts) : content;
 
                 if (nonEmptyFollowUps.length > 0) {
                     setIsPublishingThread(true);
                 }
 
                 const firstPost = await dispatch(createPost({
-                    content: firstContent,
+                    content,
                     mediaFiles: mediaFiles.length > 0 ? mediaFiles : undefined,
                     videoFile: videoFile || undefined,
                     linkPreview: linkPreview || undefined,
@@ -554,10 +549,7 @@ const CreatePostModal: React.FC = () => {
                     let prevId = rootId;
 
                     for (let i = 0; i < nonEmptyFollowUps.length; i++) {
-                        const rawSeg = nonEmptyFollowUps[i];
-                        const segContent = shouldNumber
-                            ? appendThreadNumber(rawSeg, i + 2, totalThreadPosts)
-                            : rawSeg;
+                        const segContent = nonEmptyFollowUps[i];
 
                         try {
                             const createdSeg = await dispatch(createPost({
@@ -724,12 +716,8 @@ const CreatePostModal: React.FC = () => {
 
     const activeThreadCount = isEditing ? 1 : 1 + threadSegments.length;
     const isThreadMode = !isEditing && threadSegments.length > 0;
-    const firstReservedLen = isThreadMode && enableThreadNumbering ? getThreadNumberSuffix(1, activeThreadCount).length : 0;
-    const remainingChars = POST_CHARACTER_LIMIT - (content.length + firstReservedLen);
-    const hasOverLimitSegment = isThreadMode && threadSegments.some((seg, idx) => {
-        const reserved = enableThreadNumbering ? getThreadNumberSuffix(idx + 2, activeThreadCount).length : 0;
-        return seg.length + reserved > POST_CHARACTER_LIMIT;
-    });
+    const remainingChars = POST_CHARACTER_LIMIT - content.length;
+    const hasOverLimitSegment = isThreadMode && threadSegments.some((seg) => seg.length > POST_CHARACTER_LIMIT);
     const isOverLimit = remainingChars < 0 || hasOverLimitSegment;
     const isBusyPublishing = isPostLoading || isPublishingThread;
 
@@ -1026,7 +1014,7 @@ const CreatePostModal: React.FC = () => {
                                         <span>{replyRestriction === 'anyone' && allowQuotes ? t('post.anyone_can_interact', 'Anyone can interact') : t('post.interaction_limited', 'Interaction limited')}</span>
                                         <FiChevronRight size={12} className="ml-0.5 rotate-90 opacity-40" />
                                     </button>
-                                    {isThreadMode && enableThreadNumbering && (
+                                    {isThreadMode && (
                                         <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#EFF2F6] dark:bg-dark-bg text-[#405168] dark:text-[#8798B0] text-[12px] font-semibold tabular-nums">
                                             {formatThreadNumber(1, activeThreadCount)}
                                         </span>
@@ -1040,8 +1028,7 @@ const CreatePostModal: React.FC = () => {
                             <div className="mt-2 space-y-3">
                                 {threadSegments.map((seg, idx) => {
                                     const segNumber = idx + 2;
-                                    const reserved = enableThreadNumbering ? getThreadNumberSuffix(segNumber, activeThreadCount).length : 0;
-                                    const segRemaining = POST_CHARACTER_LIMIT - (seg.length + reserved);
+                                    const segRemaining = POST_CHARACTER_LIMIT - seg.length;
                                     const segOver = segRemaining < 0;
 
                                     return (
@@ -1053,15 +1040,9 @@ const CreatePostModal: React.FC = () => {
                                             <div className="flex-1 min-w-0">
                                                 <div className="flex items-center justify-between mb-1">
                                                     <div className="flex items-center gap-2">
-                                                        {enableThreadNumbering ? (
-                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#EFF2F6] dark:bg-dark-bg text-[#405168] dark:text-[#8798B0] text-[11px] font-semibold tabular-nums">
-                                                                {formatThreadNumber(segNumber, activeThreadCount)}
-                                                            </span>
-                                                        ) : (
-                                                            <span className="text-[12px] font-semibold text-gray-400">
-                                                                #{segNumber}
-                                                            </span>
-                                                        )}
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#EFF2F6] dark:bg-dark-bg text-[#405168] dark:text-[#8798B0] text-[11px] font-semibold tabular-nums">
+                                                            {formatThreadNumber(segNumber, activeThreadCount)}
+                                                        </span>
                                                         <span className={cn('text-[12px] tabular-nums', segOver ? 'text-red-500 font-bold' : segRemaining <= 20 ? 'text-yellow-500' : 'text-gray-400')}>
                                                             {segRemaining}
                                                         </span>
@@ -1197,7 +1178,7 @@ const CreatePostModal: React.FC = () => {
                                     <circle cx="11" cy="11" r="9" fill="none" strokeWidth="2.5" className="stroke-gray-700/50" />
                                     <circle cx="11" cy="11" r="9" fill="none" strokeWidth="2.5"
                                         strokeDasharray={`${2 * Math.PI * 9}`}
-                                        strokeDashoffset={`${2 * Math.PI * 9 * (1 - Math.min((content.length + firstReservedLen) / POST_CHARACTER_LIMIT, 1))}`}
+                                        strokeDashoffset={`${2 * Math.PI * 9 * (1 - Math.min(content.length / POST_CHARACTER_LIMIT, 1))}`}
                                         strokeLinecap="round"
                                         className={cn('transition-all duration-150', isOverLimit ? 'stroke-red-500' : remainingChars <= 20 ? 'stroke-yellow-500' : 'stroke-[#1d9bf0]')}
                                     />

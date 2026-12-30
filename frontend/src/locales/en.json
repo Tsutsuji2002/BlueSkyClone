@@ -108,6 +108,7 @@
         "autoplay_video_gif": "Autoplay video & GIF",
         "open_trending_topics": "Open trending topics",
         "enable_video_discover": "Enable video discover",
+        "show_post_view_counts": "Show post view counts",
         "add_more_languages": "Add more languages",
         "select_content_languages": "Select content languages",
         "sort_replies": "Sort replies",
@@ -429,11 +430,16 @@
         "settings": "Notification channels"
     },
     "beta_features": {
-        "intro": "Try experimental features before they roll out to everyone. You can turn these off at any time.",
-        "post_view_counts_title": "Private post view counts",
-        "post_view_counts_desc": "Show view counts on your own posts inside thread details. Only you can see them.",
-        "thread_numbering_title": "Automatic thread numbering",
-        "thread_numbering_desc": "Show 1/N badges on self-threads and automatically number posts when composing threads."
+        "enable_title": "Enable beta features",
+        "enable_desc": "Get early access to experimental features we’re testing.",
+        "warning": "Beta features may be unstable. Some changes may require reloading the app. Some beta features may not work properly with ad blockers or VPNs enabled.",
+        "share_feedback": "Share feedback",
+        "feedback_toast": "Thanks for testing beta features! You can send feedback from Help & support.",
+        "current_title": "Current beta features",
+        "feed_rendering_title": "Feed rendering improvements",
+        "feed_rendering_desc": "Feeds and lists keep only nearby posts in the page, so performance stays steady however far you scroll.",
+        "post_view_counts_title": "Post view counts",
+        "post_view_counts_desc": "See how often your posts were seen. No one else can see this number and it can be disabled from your content and media settings."
     },
     "share_image": {
         "title": "As image",

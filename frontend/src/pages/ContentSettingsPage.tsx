@@ -9,7 +9,8 @@ import {
     FiSmartphone,
     FiInfo,
     FiChevronRight,
-    FiPlay
+    FiPlay,
+    FiEye
 } from 'react-icons/fi';
 import { cn } from '../utils/classNames';
 import { useAppDispatch } from '../hooks/useAppDispatch';
@@ -152,6 +153,12 @@ const ContentSettingsPage: React.FC = () => {
                             label={t('content.enable_video_discover')}
                             value={settings?.enableVideoDiscover ?? true}
                             onChange={(val) => handleToggle('enableVideoDiscover', val)}
+                        />
+                        <ToggleItem
+                            icon={<FiEye size={20} />}
+                            label={t('content.show_post_view_counts', 'Show post view counts')}
+                            value={settings?.enablePostViewCounts ?? true}
+                            onChange={(val) => handleToggle('enablePostViewCounts', val)}
                         />
                         <ToggleItem
                             icon={<FiInfo size={20} />}

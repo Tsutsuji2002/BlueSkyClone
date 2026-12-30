@@ -89,7 +89,7 @@ import ConfirmModal from '../components/common/ConfirmModal';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { formatHandleText } from '../utils/identity';
 import { getDynamicBatchSize } from '../utils/pagination';
-import { computeSelfThreadMap, formatThreadNumber, getPostMapKey, ThreadBadge } from '../utils/threadNumbering';
+import { computeSelfThreadMap, formatThreadNumber, getPostMapKey, getPostThreadBadge, ThreadBadge } from '../utils/threadNumbering';
 
 import {
     FiAnchor,
@@ -297,10 +297,9 @@ const PostDetailPage: React.FC = () => {
         return list;
     }, [posts, post]);
     const parentPost = ancestors.length > 0 ? ancestors[ancestors.length - 1] : null;
-    const enableThreadNumbering = settings?.enableThreadNumbering ?? false;
 
     const mainSelfThreadMap = React.useMemo<Map<string, ThreadBadge>>(() => {
-        if (!enableThreadNumbering || !post) return new Map();
+        if (!post) return new Map();
 
         // Collect contiguous self-reply chain forward from the focused post
         const postAuthorKey = (post.author?.did || post.author?.handle || post.author?.id || '').toLowerCase();
@@ -325,7 +324,7 @@ const PostDetailPage: React.FC = () => {
         }
 
         return computeSelfThreadMap([...ancestors, post, ...forwardChain]);
-    }, [enableThreadNumbering, ancestors, post, replies]);
+    }, [ancestors, post, replies]);
 
     const [showDeleteConfirm, setShowDeleteConfirm] = React.useState(false);
     const [isInteractionModalOpen, setIsInteractionModalOpen] = React.useState(false);
@@ -936,7 +935,7 @@ const PostDetailPage: React.FC = () => {
                         hasTopLine={index > 0}
                         hasBottomLine={true}
                         hideBorder={true}
-                        threadBadge={mainSelfThreadMap.get(getPostMapKey(ancestor))}
+                        threadBadge={getPostThreadBadge(ancestor, mainSelfThreadMap)}
                     />
                 </div>
             ))}
@@ -1077,25 +1076,27 @@ const PostDetailPage: React.FC = () => {
                                             )}
                                         </span>
                                     </UserHoverCard>
-                                    <span
-                                        className="text-[15px] leading-[20px] text-[#405168] dark:text-[#8798B0] truncate cursor-pointer"
-                                        onClick={() => navigate(`/profile/${post.author.handle}`)}
-                                        title={post.author.handle || ''}
-                                    >
-                                        {post.author.handle?.startsWith('did:') ? '' : formatHandleText(post.author.handle)}
-                                    </span>
-                                    {(() => {
-                                        const mainBadge = mainSelfThreadMap.get(getPostMapKey(post));
-                                        if (!mainBadge || mainBadge.total <= 1) return null;
-                                        return (
-                                            <span
-                                                data-testid="threadNumberBadge"
-                                                className="inline-flex items-center px-1.5 py-[1px] rounded-full bg-[#EFF2F6] dark:bg-dark-surface text-[#405168] dark:text-[#8798B0] text-[11px] font-semibold leading-[14px] tabular-nums shrink-0"
-                                            >
-                                                {formatThreadNumber(mainBadge.index, mainBadge.total)}
-                                            </span>
-                                        );
-                                    })()}
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                        <span
+                                            className="text-[15px] leading-[20px] text-[#405168] dark:text-[#8798B0] truncate cursor-pointer"
+                                            onClick={() => navigate(`/profile/${post.author.handle}`)}
+                                            title={post.author.handle || ''}
+                                        >
+                                            {post.author.handle?.startsWith('did:') ? '' : formatHandleText(post.author.handle)}
+                                        </span>
+                                        {(() => {
+                                            const mainBadge = getPostThreadBadge(post, mainSelfThreadMap);
+                                            if (!mainBadge || mainBadge.total <= 1) return null;
+                                            return (
+                                                <span
+                                                    data-testid="threadNumberBadge"
+                                                    className="inline-flex items-center px-1.5 py-[1px] rounded-full bg-[#EFF2F6] dark:bg-dark-surface text-[#405168] dark:text-[#8798B0] text-[11px] font-semibold leading-[14px] tabular-nums shrink-0"
+                                                >
+                                                    {formatThreadNumber(mainBadge.index, mainBadge.total)}
+                                                </span>
+                                            );
+                                        })()}
+                                    </div>
                                 </div>
                             </div>
 
@@ -1532,7 +1533,7 @@ const PostDetailPage: React.FC = () => {
                                                         hasBottomLine={false}
                                                         hasTopLine={false}
                                                         hideBorder={true}
-                                                        threadBadge={mainSelfThreadMap.get(getPostMapKey(reply))}
+                                                        threadBadge={getPostThreadBadge(reply, mainSelfThreadMap)}
                                                     />
                                                 </div>
 
@@ -1612,7 +1613,7 @@ const PostDetailPage: React.FC = () => {
                                 : reply.repliesCount;
                             const showReadMore = remainingCount > 0;
 
-                            const chainThreadMap = enableThreadNumbering ? computeSelfThreadMap(chain) : new Map<string, ThreadBadge>();
+                            const chainThreadMap = computeSelfThreadMap(chain);
 
                             return (
                                 <div key={reply.id} className="relative z-10 bg-white dark:bg-dark-bg">
@@ -1620,7 +1621,7 @@ const PostDetailPage: React.FC = () => {
                                         const isFirstInChain = idx === 0;
                                         const isLastInChain = idx === chain.length - 1;
                                         const hasNextInChain = !isLastInChain;
-                                        const badge = mainSelfThreadMap.get(getPostMapKey(chainItem)) ?? chainThreadMap.get(getPostMapKey(chainItem));
+                                        const badge = getPostThreadBadge(chainItem, mainSelfThreadMap) ?? chainThreadMap.get(getPostMapKey(chainItem));
 
                                         return (
                                             <PostCard

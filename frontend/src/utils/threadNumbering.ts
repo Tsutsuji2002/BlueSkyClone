@@ -46,6 +46,35 @@ export function getPostMapKey(post?: Post | null): string {
 }
 
 /**
+ * Resolves a thread badge for a post, preferring official ATProto AppView metadata
+ * (`opThreadPostIndex` / `opThreadPostCount`) and falling back to a client-computed map.
+ */
+export function getPostThreadBadge(
+    post?: Post | null,
+    fallbackMap?: Map<string, ThreadBadge>
+): ThreadBadge | undefined {
+    if (!post) return undefined;
+
+    const index = post.opThreadPostIndex;
+    const total = post.opThreadPostCount;
+    if (
+        typeof index === 'number' &&
+        typeof total === 'number' &&
+        total > 1 &&
+        index >= 1 &&
+        index <= total
+    ) {
+        return { index, total };
+    }
+
+    if (fallbackMap) {
+        return fallbackMap.get(getPostMapKey(post));
+    }
+
+    return undefined;
+}
+
+/**
  * Given an ordered sequence of posts in a thread path, detects contiguous runs of 2+
  * posts by the same author and returns a map of postKey -> { index (1-based), total }.
  */

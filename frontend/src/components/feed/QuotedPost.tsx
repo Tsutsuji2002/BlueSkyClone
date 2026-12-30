@@ -12,6 +12,7 @@ import { BsPatchCheckFill } from 'react-icons/bs';
 
 import { useNavigate } from 'react-router-dom';
 import { cn } from '../../utils/classNames';
+import { formatThreadNumber, getPostThreadBadge } from '../../utils/threadNumbering';
 
 interface QuotedPostProps {
     post: Post;
@@ -73,6 +74,18 @@ const QuotedPost: React.FC<QuotedPostProps> = ({ post, isCard = true }) => {
                         <span className="text-gray-500 dark:text-dark-text-secondary flex-shrink-0">
                             {formatPostDate(post.createdAt, i18n.language)}
                         </span>
+                        {(() => {
+                            const quoteBadge = getPostThreadBadge(post);
+                            if (!quoteBadge || quoteBadge.total <= 1) return null;
+                            return (
+                                <span
+                                    data-testid="threadNumberBadge"
+                                    className="ml-1 inline-flex items-center px-1.5 py-[1px] rounded-full bg-[#EFF2F6] dark:bg-dark-surface text-[#405168] dark:text-[#8798B0] text-[10px] font-semibold leading-[13px] tabular-nums flex-shrink-0"
+                                >
+                                    {formatThreadNumber(quoteBadge.index, quoteBadge.total)}
+                                </span>
+                            );
+                        })()}
                     </div>
                 </div>
 

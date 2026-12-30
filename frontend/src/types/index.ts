@@ -265,6 +265,8 @@ export interface Post {
     repliesCount: number;
     quotesCount: number;
     viewCount?: number;
+    opThreadPostIndex?: number;
+    opThreadPostCount?: number;
     isLiked?: boolean; isReposted?: boolean;
     likeUri?: string;
     isBookmarked?: boolean;
