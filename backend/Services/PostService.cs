@@ -3992,7 +3992,158 @@ public class PostService : IPostService
                 throw new InvalidOperationException("Media cannot be removed when editing a post.");
             }
 
-            // --- Snapshot original version into PostVersions before mutating ---
+            var editedAtUtc = DateTime.UtcNow;
+            string? newFacetsJson = null;
+            try
+            {
+                if (!string.IsNullOrEmpty(request.Content))
+                {
+                    var newFacets = await GetFacetsAsync(request.Content);
+                    newFacetsJson = newFacets.Any()
+                        ? System.Text.Json.JsonSerializer.Serialize(newFacets)
+                        : null;
+                }
+            }
+            catch (Exception facetEx)
+            {
+                _logger.LogWarning("[UpdatePostAsync] Facet regeneration failed: {Err}", facetEx.Message);
+            }
+
+            // --- Step 1: Sync edit to Bluesky PDS FIRST (atomic: never lock local post if PDS rejects) ---
+            var author = await _unitOfWork.Users.GetByIdAsync(userId);
+            string? remoteUpdatedCid = null;
+            if (author != null && !string.IsNullOrEmpty(author.Did))
+            {
+                var bskyToken = await _userService.GetOrRefreshBlueskyTokenAsync(userId);
+                var rkey = !string.IsNullOrEmpty(post.Uri) ? post.Uri.Split('/').LastOrDefault() : post.Tid;
+                if (!string.IsNullOrEmpty(bskyToken) && !string.IsNullOrEmpty(rkey))
+                {
+                    var getRes = await _xrpcProxy.ProxyRequestAsync(
+                        did: author.Did,
+                        nsid: "com.atproto.repo.getRecord",
+                        queryParams: new[]
+                        {
+                            new KeyValuePair<string, string?>("repo", author.Did),
+                            new KeyValuePair<string, string?>("collection", "app.bsky.feed.post"),
+                            new KeyValuePair<string, string?>("rkey", rkey)
+                        },
+                        token: bskyToken,
+                        method: "GET",
+                        userId: userId
+                    );
+
+                    _logger.LogInformation("[UpdatePostAsync] Remote getRecord for {Did}/{Rkey}: {Status}", author.Did, rkey, getRes.StatusCode);
+
+                    if (getRes.Success && !string.IsNullOrWhiteSpace(getRes.Content))
+                    {
+                        var rootNode = System.Text.Json.Nodes.JsonNode.Parse(getRes.Content)?.AsObject();
+                        var swapCid = rootNode?["cid"]?.GetValue<string>();
+                        var existingRecord = rootNode?["value"]?.AsObject();
+
+                        if (existingRecord != null)
+                        {
+                            existingRecord["text"] = request.Content ?? "";
+                            existingRecord["editedAt"] = editedAtUtc.ToString("O");
+
+                            if (!string.IsNullOrEmpty(newFacetsJson))
+                            {
+                                existingRecord["facets"] = System.Text.Json.Nodes.JsonNode.Parse(newFacetsJson);
+                            }
+                            else
+                            {
+                                existingRecord.Remove("facets");
+                            }
+
+                            // Update alt texts on existing image blobs without mutating media refs
+                            var altList = request.AltTexts ?? new List<string>();
+                            if (existingRecord["embed"] is System.Text.Json.Nodes.JsonObject embedObj)
+                            {
+                                var imgsNode = embedObj["images"] ?? embedObj["media"]?["images"];
+                                if (imgsNode is System.Text.Json.Nodes.JsonArray imgsArr)
+                                {
+                                    for (int i = 0; i < imgsArr.Count && i < altList.Count; i++)
+                                    {
+                                        if (imgsArr[i] is System.Text.Json.Nodes.JsonObject imgObj)
+                                        {
+                                            imgObj["alt"] = altList[i] ?? "";
+                                        }
+                                    }
+                                }
+                            }
+
+                            object BuildPutBody(System.Text.Json.Nodes.JsonObject rec) =>
+                                !string.IsNullOrEmpty(swapCid)
+                                    ? new
+                                    {
+                                        repo = author.Did,
+                                        collection = "app.bsky.feed.post",
+                                        rkey = rkey,
+                                        swapRecord = swapCid,
+                                        record = rec
+                                    }
+                                    : new
+                                    {
+                                        repo = author.Did,
+                                        collection = "app.bsky.feed.post",
+                                        rkey = rkey,
+                                        record = rec
+                                    };
+
+                            var putRes = await _xrpcProxy.ProxyRequestAsync(
+                                did: author.Did,
+                                nsid: "com.atproto.repo.putRecord",
+                                queryParams: Enumerable.Empty<KeyValuePair<string, string?>>(),
+                                token: bskyToken,
+                                method: "POST",
+                                body: BuildPutBody(existingRecord),
+                                userId: userId
+                            );
+
+                            // If PDS rejects the extra editedAt field strictly, retry once without editedAt
+                            if (!putRes.Success && putRes.StatusCode == 400 &&
+                                (putRes.Content?.Contains("editedAt", StringComparison.OrdinalIgnoreCase) == true ||
+                                 putRes.Content?.Contains("InvalidRecord", StringComparison.OrdinalIgnoreCase) == true))
+                            {
+                                _logger.LogWarning("[UpdatePostAsync] PDS rejected editedAt ({Status}): {Body}. Retrying putRecord without editedAt.", putRes.StatusCode, putRes.Content);
+                                existingRecord.Remove("editedAt");
+                                putRes = await _xrpcProxy.ProxyRequestAsync(
+                                    did: author.Did,
+                                    nsid: "com.atproto.repo.putRecord",
+                                    queryParams: Enumerable.Empty<KeyValuePair<string, string?>>(),
+                                    token: bskyToken,
+                                    method: "POST",
+                                    body: BuildPutBody(existingRecord),
+                                    userId: userId
+                                );
+                            }
+
+                            if (!putRes.Success)
+                            {
+                                _logger.LogWarning("[UpdatePostAsync] Remote putRecord FAILED ({Status}): {Body}", putRes.StatusCode, putRes.Content);
+                                throw new InvalidOperationException($"Failed to sync edit to Bluesky ({putRes.StatusCode}): {putRes.Content}");
+                            }
+
+                            _logger.LogInformation("[UpdatePostAsync] Remote putRecord succeeded for {Did}/{Rkey}", author.Did, rkey);
+                            if (!string.IsNullOrWhiteSpace(putRes.Content))
+                            {
+                                try
+                                {
+                                    var putNode = System.Text.Json.Nodes.JsonNode.Parse(putRes.Content)?.AsObject();
+                                    remoteUpdatedCid = putNode?["cid"]?.GetValue<string>();
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    else if (getRes.StatusCode != 404)
+                    {
+                        _logger.LogWarning("[UpdatePostAsync] Remote getRecord FAILED ({Status}): {Body}", getRes.StatusCode, getRes.Content);
+                        throw new InvalidOperationException($"Failed to fetch current post from Bluesky ({getRes.StatusCode}): {getRes.Content}");
+                    }
+                }
+            }
+
+            // --- Step 2: Snapshot original version into PostVersions before mutating ---
             var existingImagesOrdered = post.PostMedia
                 .Where(m => m.Type == "image")
                 .OrderBy(m => m.Position ?? 0)
@@ -4024,31 +4175,16 @@ public class PostService : IPostService
             });
 
             // Update editable fields (text, facets, alt-text) and stamp EditedAt
-            var editedAtUtc = DateTime.UtcNow;
             post.Content = request.Content;
+            post.FacetsJson = newFacetsJson;
             post.EditedAt = editedAtUtc;
+            if (!string.IsNullOrEmpty(remoteUpdatedCid))
+            {
+                post.Cid = remoteUpdatedCid;
+            }
             post.Language = request.Language ?? post.Language;
             post.ReplyRestriction = request.ReplyRestriction ?? post.ReplyRestriction;
             post.AllowQuotes = request.AllowQuotes ?? post.AllowQuotes;
-
-            try
-            {
-                if (!string.IsNullOrEmpty(post.Content))
-                {
-                    var newFacets = await GetFacetsAsync(post.Content);
-                    post.FacetsJson = newFacets.Any()
-                        ? System.Text.Json.JsonSerializer.Serialize(newFacets)
-                        : null;
-                }
-                else
-                {
-                    post.FacetsJson = null;
-                }
-            }
-            catch (Exception facetEx)
-            {
-                _logger.LogWarning("[UpdatePostAsync] Facet regeneration failed: {Err}", facetEx.Message);
-            }
 
             // Update AltTexts for existing images only (media stays locked)
             if (request.AltTexts != null)
@@ -4163,10 +4299,9 @@ public class PostService : IPostService
                 }
             }
 
-            // --- Phase 3: Repo Signing ---
+            // --- Phase 3: Optional Local Repo Signing (isolated so it never blocks PDS sync) ---
             try
             {
-                var author = await _unitOfWork.Users.GetByIdAsync(userId);
                 if (author != null && !string.IsNullOrEmpty(author.Did))
                 {
                     var postRecord = new Dictionary<string, object>
@@ -4282,135 +4417,9 @@ public class PostService : IPostService
                     {
                         postRecord["embed"] = embedRecord;
                     }
-                    // Simplified: just text for now, full AT records would include facets/embeds
-                    var cid = await _repoManager.CreateRecordAsync(author.Did, "app.bsky.feed.post", postRecord);
-                    await _repoManager.SignRepoAsync(author.Did, cid);
-                    Console.WriteLine($"[UpdatePostAsync] Repo updated and signed for User {userId}");
-
-                    // --- Sync edit to Bluesky PDS via com.atproto.repo.getRecord + putRecord ---
-                    var bskyToken = await _userService.GetOrRefreshBlueskyTokenAsync(userId);
-                    var rkey = !string.IsNullOrEmpty(post.Uri) ? post.Uri.Split('/').LastOrDefault() : post.Tid;
-                    if (!string.IsNullOrEmpty(bskyToken) && !string.IsNullOrEmpty(rkey))
-                    {
-                        var getRes = await _xrpcProxy.ProxyRequestAsync(
-                            did: author.Did,
-                            nsid: "com.atproto.repo.getRecord",
-                            queryParams: new[]
-                            {
-                                new KeyValuePair<string, string?>("repo", author.Did),
-                                new KeyValuePair<string, string?>("collection", "app.bsky.feed.post"),
-                                new KeyValuePair<string, string?>("rkey", rkey)
-                            },
-                            token: bskyToken,
-                            method: "GET",
-                            userId: userId
-                        );
-
-                        if (getRes.Success && !string.IsNullOrWhiteSpace(getRes.Content))
-                        {
-                            // Use System.Text.Json.Nodes so XrpcProxyService serializes a valid JSON payload
-                            var rootNode = System.Text.Json.Nodes.JsonNode.Parse(getRes.Content)?.AsObject();
-                            var swapCid = rootNode?["cid"]?.GetValue<string>();
-                            var existingRecord = rootNode?["value"]?.AsObject();
-
-                            if (existingRecord != null)
-                            {
-                                existingRecord["text"] = post.Content ?? "";
-                                existingRecord["editedAt"] = editedAtUtc.ToString("O");
-
-                                if (!string.IsNullOrEmpty(post.FacetsJson))
-                                {
-                                    existingRecord["facets"] = System.Text.Json.Nodes.JsonNode.Parse(post.FacetsJson);
-                                }
-                                else
-                                {
-                                    existingRecord.Remove("facets");
-                                }
-
-                                // Update alt texts on existing image blobs without mutating media refs
-                                var altList = request.AltTexts ?? new List<string>();
-                                if (existingRecord["embed"] is System.Text.Json.Nodes.JsonObject embedObj)
-                                {
-                                    var imgsNode = embedObj["images"] ?? embedObj["media"]?["images"];
-                                    if (imgsNode is System.Text.Json.Nodes.JsonArray imgsArr)
-                                    {
-                                        for (int i = 0; i < imgsArr.Count && i < altList.Count; i++)
-                                        {
-                                            if (imgsArr[i] is System.Text.Json.Nodes.JsonObject imgObj)
-                                            {
-                                                imgObj["alt"] = altList[i] ?? "";
-                                            }
-                                        }
-                                    }
-                                }
-
-                                object BuildPutBody(System.Text.Json.Nodes.JsonObject rec) =>
-                                    !string.IsNullOrEmpty(swapCid)
-                                        ? new
-                                        {
-                                            repo = author.Did,
-                                            collection = "app.bsky.feed.post",
-                                            rkey = rkey,
-                                            swapRecord = swapCid,
-                                            record = rec
-                                        }
-                                        : new
-                                        {
-                                            repo = author.Did,
-                                            collection = "app.bsky.feed.post",
-                                            rkey = rkey,
-                                            record = rec
-                                        };
-
-                                var putRes = await _xrpcProxy.ProxyRequestAsync(
-                                    did: author.Did,
-                                    nsid: "com.atproto.repo.putRecord",
-                                    queryParams: Enumerable.Empty<KeyValuePair<string, string?>>(),
-                                    token: bskyToken,
-                                    method: "POST",
-                                    body: BuildPutBody(existingRecord),
-                                    userId: userId
-                                );
-
-                                // If PDS rejects the extra editedAt field strictly, retry once without editedAt
-                                if (!putRes.Success && putRes.StatusCode == 400 &&
-                                    (putRes.Content?.Contains("editedAt", StringComparison.OrdinalIgnoreCase) == true ||
-                                     putRes.Content?.Contains("InvalidRecord", StringComparison.OrdinalIgnoreCase) == true))
-                                {
-                                    _logger.LogWarning("[UpdatePostAsync] PDS rejected editedAt ({Status}): {Body}. Retrying putRecord without editedAt.", putRes.StatusCode, putRes.Content);
-                                    existingRecord.Remove("editedAt");
-                                    putRes = await _xrpcProxy.ProxyRequestAsync(
-                                        did: author.Did,
-                                        nsid: "com.atproto.repo.putRecord",
-                                        queryParams: Enumerable.Empty<KeyValuePair<string, string?>>(),
-                                        token: bskyToken,
-                                        method: "POST",
-                                        body: BuildPutBody(existingRecord),
-                                        userId: userId
-                                    );
-                                }
-
-                                if (putRes.Success && !string.IsNullOrWhiteSpace(putRes.Content))
-                                {
-                                    try
-                                    {
-                                        var putNode = System.Text.Json.Nodes.JsonNode.Parse(putRes.Content)?.AsObject();
-                                        var newCid = putNode?["cid"]?.GetValue<string>();
-                                        if (!string.IsNullOrEmpty(newCid))
-                                        {
-                                            post.Cid = newCid;
-                                            await _unitOfWork.CompleteAsync();
-                                        }
-                                    }
-                                    catch { }
-                                }
-                                else
-                                {
-                                    _logger.LogWarning("[UpdatePostAsync] Remote putRecord returned {Status}: {Body}", putRes.StatusCode, putRes.Content);
-                                }
-                            }
-                        }
-                    }
+                    // CreateRecordAsync already signs the repo internally
+                    await _repoManager.CreateRecordAsync(author.Did, "app.bsky.feed.post", postRecord);
+                    Console.WriteLine($"[UpdatePostAsync] Local repo updated and signed for User {userId}");
                 }
             }
             catch (Exception ex)

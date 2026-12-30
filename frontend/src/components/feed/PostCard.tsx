@@ -115,7 +115,7 @@ const PostCard: React.FC<PostCardProps> = React.memo(({ post: postData, isOwnPos
     const interactionTruth = useAppSelector((state: RootState) => {
         const uri = postData.uri?.toLowerCase();
         const id = postData.id?.toLowerCase();
-        const tid = postData.tid?.toLowerCase();
+        const tid = postData.tid?.toLowerCase() || (uri ? uri.split('/').pop() : undefined);
         
         const result = (uri && state.posts.interactionTruth[uri]) || 
                        (id && state.posts.interactionTruth[id]) || 

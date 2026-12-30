@@ -232,6 +232,15 @@ const updateInteractionTruth = (state: PostsState, post: Post, authoritative = f
         if (post.allowQuotes !== undefined) existing.allowQuotes = post.allowQuotes;
         if (post.isPinned !== undefined) existing.isPinned = post.isPinned;
 
+        // Propagate edit updates across every mounted PostCard/PostDetailPage immediately
+        if (post.editedAt !== undefined) {
+            existing.editedAt = post.editedAt;
+            if (post.content !== undefined) existing.content = post.content;
+            if (post.facets !== undefined) existing.facets = post.facets;
+            if (post.cid !== undefined) existing.cid = post.cid;
+            if (post.labels !== undefined) existing.labels = post.labels;
+        }
+
         if (post.viewer) {
             existing.viewer = {
                 ...existing.viewer,
@@ -1778,16 +1787,42 @@ const postsSlice = createSlice({
             .addCase(updatePost.fulfilled, (state, action) => {
                 state.isLoading = false;
                 const updatedPost = action.payload;
+                const updatedUri = updatedPost.uri?.toLowerCase();
+                const updatedTid = updatedPost.tid?.toLowerCase() || (updatedUri ? updatedUri.split('/').pop() : undefined);
+                const matchesUpdated = (p: Post) => {
+                    const pUri = p.uri?.toLowerCase();
+                    const pTid = p.tid?.toLowerCase() || (pUri ? pUri.split('/').pop() : undefined);
+                    return (
+                        p.id === updatedPost.id ||
+                        (!!updatedUri && pUri === updatedUri) ||
+                        (!!updatedTid && pTid === updatedTid) ||
+                        (!!updatedTid && !!pUri && pUri.endsWith('/' + updatedTid))
+                    );
+                };
+                const mergeEdited = (existing: Post): Post => ({
+                    ...existing,
+                    content: updatedPost.content,
+                    facets: updatedPost.facets ?? existing.facets,
+                    editedAt: updatedPost.editedAt ?? existing.editedAt,
+                    cid: updatedPost.cid ?? existing.cid,
+                    media: updatedPost.media ?? existing.media,
+                    images: updatedPost.images ?? existing.images,
+                    linkPreview: updatedPost.linkPreview ?? existing.linkPreview,
+                    labels: updatedPost.labels ?? existing.labels,
+                    id: existing.id,
+                    uri: existing.uri || updatedPost.uri,
+                    tid: existing.tid || updatedPost.tid,
+                });
                 const updateInArray = (arr: Post[]) => {
                     for (let i = 0; i < arr.length; i++) {
-                        if (arr[i].id === updatedPost.id || (updatedPost.uri && arr[i].uri === updatedPost.uri)) {
-                            arr[i] = { ...arr[i], ...updatedPost };
+                        if (matchesUpdated(arr[i])) {
+                            arr[i] = mergeEdited(arr[i]);
                         }
-                        if (arr[i].quotePost && (arr[i].quotePost!.id === updatedPost.id || (updatedPost.uri && arr[i].quotePost!.uri === updatedPost.uri))) {
-                            arr[i].quotePost = { ...arr[i].quotePost!, ...updatedPost };
+                        if (arr[i].quotePost && matchesUpdated(arr[i].quotePost!)) {
+                            arr[i].quotePost = mergeEdited(arr[i].quotePost!);
                         }
-                        if (arr[i].parentPost && (arr[i].parentPost!.id === updatedPost.id || (updatedPost.uri && arr[i].parentPost!.uri === updatedPost.uri))) {
-                            arr[i].parentPost = { ...arr[i].parentPost!, ...updatedPost };
+                        if (arr[i].parentPost && matchesUpdated(arr[i].parentPost!)) {
+                            arr[i].parentPost = mergeEdited(arr[i].parentPost!);
                         }
                     }
                 };
@@ -1796,6 +1831,38 @@ const postsSlice = createSlice({
                 updateInArray(state.trendingPosts);
                 updateInArray(state.bookmarkedPosts);
                 updateInArray(state.threadPosts);
+                Object.values(state.searchPostsByTab || {}).forEach((tabPosts) => {
+                    if (Array.isArray(tabPosts)) updateInArray(tabPosts);
+                });
+
+                // Immediately push edited fields into interactionTruth so every PostCard
+                // (including virtualized Feed/Profile/List/Quote cards) updates with zero delay.
+                // Media/images are intentionally omitted here because media is locked during edits
+                // and the SQL DTO may omit AppView-enriched image/video fields.
+                const truthKeys = new Set<string>();
+                if (updatedPost.id) truthKeys.add(updatedPost.id.toLowerCase());
+                if (updatedUri) truthKeys.add(updatedUri);
+                if (updatedTid) truthKeys.add(updatedTid);
+                if (action.meta.arg.id) truthKeys.add(action.meta.arg.id.toLowerCase());
+
+                let truthEntry: Partial<Post> | undefined;
+                for (const key of Array.from(truthKeys)) {
+                    if (state.interactionTruth[key]) {
+                        truthEntry = state.interactionTruth[key];
+                        break;
+                    }
+                }
+                const nextTruth: Partial<Post> = {
+                    ...(truthEntry || {}),
+                    content: updatedPost.content,
+                };
+                if (updatedPost.facets !== undefined && updatedPost.facets !== null) nextTruth.facets = updatedPost.facets;
+                if (updatedPost.editedAt !== undefined && updatedPost.editedAt !== null) nextTruth.editedAt = updatedPost.editedAt;
+                if (updatedPost.cid !== undefined && updatedPost.cid !== null) nextTruth.cid = updatedPost.cid;
+                if (updatedPost.labels !== undefined && updatedPost.labels !== null) nextTruth.labels = updatedPost.labels;
+                truthKeys.forEach((key) => {
+                    state.interactionTruth[key] = nextTruth;
+                });
                 state.lastUpdated = new Date().toISOString();
             })
             .addCase(updatePost.rejected, (state, action) => {
