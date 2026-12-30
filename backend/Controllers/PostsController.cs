@@ -1588,69 +1588,143 @@ public class PostsController : ControllerBase
 
     /// <summary>
     /// Returns the list of posts that quote a given post (proxies app.bsky.feed.getQuotes).
+    /// Supports sort=latest (default) and sort=top with resilient fallback.
     /// </summary>
     [AllowAnonymous]
     [HttpGet("quotes")]
-    public async Task<IActionResult> GetQuotes([FromQuery] string uri, [FromQuery] int limit = 20, [FromQuery] string? cursor = null)
+    public async Task<IActionResult> GetQuotes(
+        [FromQuery] string uri,
+        [FromQuery] int limit = 20,
+        [FromQuery] string? cursor = null,
+        [FromQuery] string? sort = null,
+        [FromQuery] string? cid = null)
     {
         if (string.IsNullOrWhiteSpace(uri)) return BadRequest("uri is required.");
+
+        var normalizedSort = string.Equals(sort, "top", StringComparison.OrdinalIgnoreCase) ? "top" : "latest";
+        int clampedLimit = Math.Clamp(limit, 1, 100);
+        bool usedLocalTopSortFallback = false;
+
         try
         {
             var currentUserIdString = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
-            Guid? viewerId = Guid.TryParse(currentUserIdString, out var cid) ? cid : null;
+            Guid? viewerId = Guid.TryParse(currentUserIdString, out var parsedViewerId) ? parsedViewerId : null;
 
-            var viewerToken = viewerId.HasValue
-                ? await (HttpContext.RequestServices.GetRequiredService<Microsoft.Extensions.Caching.Distributed.IDistributedCache>())
-                    .GetStringAsync($"BlueskyToken_{viewerId.Value}")
-                : null;
+            string? viewerToken = null;
+            if (viewerId.HasValue)
+            {
+                try
+                {
+                    var userService = HttpContext.RequestServices.GetService<IUserService>();
+                    if (userService != null)
+                    {
+                        viewerToken = await userService.GetOrRefreshBlueskyTokenAsync(viewerId.Value);
+                    }
+                }
+                catch { /* Fallback to direct cache read */ }
+
+                if (string.IsNullOrEmpty(viewerToken))
+                {
+                    viewerToken = await (HttpContext.RequestServices.GetRequiredService<Microsoft.Extensions.Caching.Distributed.IDistributedCache>())
+                        .GetStringAsync($"BlueskyToken_{viewerId.Value}");
+                }
+            }
 
             var clientFactory = HttpContext.RequestServices.GetRequiredService<IHttpClientFactory>();
             using var client = clientFactory.CreateClient();
             client.Timeout = TimeSpan.FromSeconds(20);
             client.DefaultRequestHeaders.Add("User-Agent", "BSkyClone/1.0");
+
+            string BuildQuotesUrl(string host, bool includeSort)
+            {
+                var url = $"https://{host}/xrpc/app.bsky.feed.getQuotes?uri={Uri.EscapeDataString(uri)}&limit={clampedLimit}";
+                if (!string.IsNullOrWhiteSpace(cid)) url += $"&cid={Uri.EscapeDataString(cid)}";
+                if (includeSort) url += $"&sort={normalizedSort}";
+                if (!string.IsNullOrEmpty(cursor)) url += $"&cursor={Uri.EscapeDataString(cursor)}";
+                return url;
+            }
+
+            async Task<HttpResponseMessage> SendGetAsync(string url, string? bearer)
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                if (!string.IsNullOrEmpty(bearer))
+                    req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
+                return await client.SendAsync(req);
+            }
+
+            HttpResponseMessage response;
             if (!string.IsNullOrEmpty(viewerToken))
-                client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", viewerToken);
-
-            var hostname = string.IsNullOrEmpty(viewerToken) ? "public.api.bsky.app" : "api.bsky.app";
-            var url = $"https://{hostname}/xrpc/app.bsky.feed.getQuotes?uri={Uri.EscapeDataString(uri)}&limit={limit}";
-            if (!string.IsNullOrEmpty(cursor)) url += $"&cursor={Uri.EscapeDataString(cursor)}";
-
-            var response = await client.GetAsync(url);
-            if (!response.IsSuccessStatusCode)
-                return Ok(new { posts = new List<object>(), cursor = (string?)null, hasMore = false });
-
-            var content = await response.Content.ReadAsStringAsync();
-            using var doc = System.Text.Json.JsonDocument.Parse(content);
-
-            string? nextCursor = doc.RootElement.TryGetProperty("cursor", out var cur) ? cur.GetString() : null;
-
-            var posts = new List<BSkyClone.DTOs.PostDto>();
-            if (doc.RootElement.TryGetProperty("posts", out var postsArray))
             {
-                foreach (var postEl in postsArray.EnumerateArray())
+                response = await SendGetAsync(BuildQuotesUrl("api.bsky.app", includeSort: true), viewerToken);
+                if (!response.IsSuccessStatusCode)
                 {
-                    var mapped = _postService.MapBlueskyPost(postEl);
-                    if (mapped != null) posts.Add(mapped);
+                    response.Dispose();
+                    response = await SendGetAsync(BuildQuotesUrl("public.api.bsky.app", includeSort: true), null);
+                }
+            }
+            else
+            {
+                response = await SendGetAsync(BuildQuotesUrl("public.api.bsky.app", includeSort: true), null);
+            }
+
+            // Fallback: if upstream rejects the sort parameter, retry without sort and order locally for "top"
+            if (!response.IsSuccessStatusCode && normalizedSort == "top")
+            {
+                response.Dispose();
+                response = await SendGetAsync(BuildQuotesUrl("public.api.bsky.app", includeSort: false), null);
+                if (response.IsSuccessStatusCode)
+                {
+                    usedLocalTopSortFallback = true;
                 }
             }
 
-            // Enrich with interaction status and filter restricted content for both logged in and guest users
-            if (posts.Any())
+            using (response)
             {
-                try
-                {
-                    var enriched = await _postService.EnrichAndFilterPostsAsync(posts, viewerId ?? Guid.Empty, null, false, false);
-                    posts = enriched.ToList();
-                }
-                catch { /* Enrich is best-effort */ }
-            }
+                if (!response.IsSuccessStatusCode)
+                    return Ok(new { posts = new List<object>(), cursor = (string?)null, hasMore = false, sort = normalizedSort });
 
-            return Ok(new { posts, cursor = nextCursor, hasMore = !string.IsNullOrEmpty(nextCursor) });
+                var content = await response.Content.ReadAsStringAsync();
+                using var doc = System.Text.Json.JsonDocument.Parse(content);
+
+                string? nextCursor = doc.RootElement.TryGetProperty("cursor", out var cur) ? cur.GetString() : null;
+
+                var posts = new List<BSkyClone.DTOs.PostDto>();
+                if (doc.RootElement.TryGetProperty("posts", out var postsArray))
+                {
+                    foreach (var postEl in postsArray.EnumerateArray())
+                    {
+                        var mapped = _postService.MapBlueskyPost(postEl);
+                        if (mapped != null) posts.Add(mapped);
+                    }
+                }
+
+                // Enrich with interaction status and filter restricted content for both logged in and guest users
+                if (posts.Any())
+                {
+                    try
+                    {
+                        var enriched = await _postService.EnrichAndFilterPostsAsync(posts, viewerId ?? Guid.Empty, null, false, false);
+                        posts = enriched.ToList();
+                    }
+                    catch { /* Enrich is best-effort */ }
+                }
+
+                if (usedLocalTopSortFallback && posts.Count > 1)
+                {
+                    posts = posts
+                        .OrderByDescending(p => p.LikesCount)
+                        .ThenByDescending(p => p.RepostsCount)
+                        .ThenByDescending(p => p.CreatedAt)
+                        .ToList();
+                }
+
+                return Ok(new { posts, cursor = nextCursor, hasMore = !string.IsNullOrEmpty(nextCursor), sort = normalizedSort });
+            }
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "[PostsController] GetQuotes error for {Uri}", uri);
-            return Ok(new { posts = new List<object>(), cursor = (string?)null, hasMore = false });
+            return Ok(new { posts = new List<object>(), cursor = (string?)null, hasMore = false, sort = normalizedSort });
         }
     }
 

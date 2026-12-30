@@ -1206,6 +1206,11 @@
         "anyone_can_reply": "Everybody can reply",
         "no_likes": "No likes yet",
         "no_quotes": "No quotes yet",
+        "no_top_quotes": "No top quotes yet",
+        "quote_singular": "quote",
+        "quotes_lowercase": "quotes",
+        "sort_latest": "Latest",
+        "sort_top": "Top",
         "no_reposts": "No reposts yet",
         "post_by": "Post by"
     },

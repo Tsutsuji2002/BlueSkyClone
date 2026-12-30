@@ -1057,15 +1057,16 @@ export const fetchDiscoverPosts = createAsyncThunk(
 );
 
 export const fetchPostQuotes = createAsyncThunk<
-    { posts: Post[], cursor: string | null, hasMore: boolean },
-    { postUri: string, cursor?: string, limit?: number },
+    { posts: Post[], cursor: string | null, hasMore: boolean, sort: 'latest' | 'top' },
+    { postUri: string, cursor?: string, limit?: number, sort?: 'latest' | 'top', cid?: string },
     { rejectValue: string }
 >(
     'posts/fetchQuotes',
-    async ({ postUri, cursor, limit = 20 }, { rejectWithValue }) => {
+    async ({ postUri, cursor, limit = 20, sort = 'latest', cid }, { rejectWithValue }) => {
         try {
-            const params = new URLSearchParams({ uri: postUri, limit: String(limit) });
+            const params = new URLSearchParams({ uri: postUri, limit: String(limit), sort });
             if (cursor) params.append('cursor', cursor);
+            if (cid) params.append('cid', cid);
 
             const response = await fetch(`${API_BASE_URL}/posts/quotes?${params}`, {
                 credentials: 'include'
@@ -1074,7 +1075,8 @@ export const fetchPostQuotes = createAsyncThunk<
             if (!response.ok) return rejectWithValue(data.message || 'Failed to fetch quotes');
 
             const posts: Post[] = (data.posts || []);
-            return { posts, cursor: data.cursor || null, hasMore: data.hasMore ?? !!data.cursor };
+            const resolvedSort: 'latest' | 'top' = data.sort === 'top' ? 'top' : sort;
+            return { posts, cursor: data.cursor || null, hasMore: data.hasMore ?? !!data.cursor, sort: resolvedSort };
         } catch (error: any) {
             return rejectWithValue(error.message);
         }
