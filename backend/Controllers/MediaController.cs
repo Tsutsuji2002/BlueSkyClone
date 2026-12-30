@@ -1,3 +1,4 @@
+using BSkyClone.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -18,10 +19,12 @@ namespace BSkyClone.Controllers;
 public class MediaController : ControllerBase
 {
     private readonly IWebHostEnvironment _environment;
+    private readonly ILinkService _linkService;
 
-    public MediaController(IWebHostEnvironment environment)
+    public MediaController(IWebHostEnvironment environment, ILinkService linkService)
     {
         _environment = environment;
+        _linkService = linkService;
     }
 
     [HttpPost("upload")]
@@ -194,5 +197,37 @@ public class MediaController : ControllerBase
         {
             return StatusCode(500, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Resolves a Bandcamp track or album URL to a sanitized EmbeddedPlayer iframe target.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpGet("bandcamp-embed")]
+    [ResponseCache(Duration = 86400, Location = ResponseCacheLocation.Any, VaryByQueryKeys = new[] { "url" })]
+    public async Task<IActionResult> ResolveBandcampEmbed([FromQuery] string url, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return BadRequest(new { message = "URL is required" });
+
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var parsedUri) ||
+            (parsedUri.Scheme != Uri.UriSchemeHttp && parsedUri.Scheme != Uri.UriSchemeHttps))
+        {
+            return BadRequest(new { message = "Invalid URL" });
+        }
+
+        var host = parsedUri.Host.ToLowerInvariant();
+        if (!host.EndsWith(".bandcamp.com") && host != "bandcamp.com")
+        {
+            return BadRequest(new { message = "Only Bandcamp track and album URLs are supported" });
+        }
+
+        var result = await _linkService.ResolveBandcampEmbedAsync(parsedUri.AbsoluteUri, ct);
+        if (result == null)
+        {
+            return NotFound(new { message = "Could not resolve Bandcamp embed player" });
+        }
+
+        return Ok(result);
     }
 }

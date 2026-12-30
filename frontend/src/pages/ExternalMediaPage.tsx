@@ -14,7 +14,7 @@ const ExternalMediaPage: React.FC = () => {
     const settings = useAppSelector(state => state.auth.settings);
 
     const mediaProviders = [
-        'YouTube', 'YouTube Shorts', 'Vimeo', 'Twitch', 'GIPHY', 'Spotify', 'Apple Music', 'SoundCloud', 'Flickr'
+        'YouTube', 'YouTube Shorts', 'Vimeo', 'Twitch', 'GIPHY', 'Spotify', 'Apple Music', 'SoundCloud', 'Bandcamp', 'Flickr'
     ];
 
     const enabledProviders = settings?.enabledMediaProviders || [];

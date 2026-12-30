@@ -5,6 +5,9 @@ import { LinkPreview } from '../../types';
 import { FiExternalLink, FiLink } from 'react-icons/fi';
 import { cn } from '../../utils/classNames';
 import { useAppSelector } from '../../hooks/useAppSelector';
+import { useAppDispatch } from '../../hooks/useAppDispatch';
+import { showToast } from '../../redux/slices/toastSlice';
+import { isBandcampUrl, fetchBandcampEmbed, buildBandcampEmbedUrl } from '../../utils/bandcamp';
 
 interface LinkPreviewCardProps {
     preview?: LinkPreview;
@@ -86,13 +89,45 @@ const getEmbedUrl = (url: string, enabledProviders: string[]): string | null => 
 
 const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ preview, isSmall = false, isLoading: isPending = false }) => {
     const { t } = useTranslation();
+    const dispatch = useAppDispatch();
     const [imageError, setImageError] = React.useState(false);
     const [isImageLoading, setIsImageLoading] = React.useState(true);
     const [isPlaying, setIsPlaying] = React.useState(false);
+    const [bandcampEmbedUrl, setBandcampEmbedUrl] = React.useState<string | null>(null);
+    const [isBandcampLoading, setIsBandcampLoading] = React.useState(false);
     const settings = useAppSelector(state => state.auth.settings);
     const enabledProviders = settings?.enabledMediaProviders || [];
 
-    const embedUrl = preview ? getEmbedUrl(preview.url, enabledProviders) : null;
+    const isBandcamp = preview ? enabledProviders.includes('Bandcamp') && isBandcampUrl(preview.url) : false;
+    const embedUrl = preview ? (isBandcamp ? bandcampEmbedUrl : getEmbedUrl(preview.url, enabledProviders)) : null;
+
+    const handleBandcampPlay = async (e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (!preview || isBandcampLoading) return;
+        setIsBandcampLoading(true);
+        const resolved = await fetchBandcampEmbed(preview.url);
+        setIsBandcampLoading(false);
+
+        if (!resolved) {
+            dispatch(showToast({
+                message: t('content.bandcamp_play_error', 'Could not load Bandcamp player. Opening link instead.'),
+                type: 'info',
+            }));
+            window.open(preview.url, '_blank', 'noopener,noreferrer');
+            return;
+        }
+
+        const isDark =
+            typeof document !== 'undefined' &&
+            document.documentElement.classList.contains('dark');
+        const safeIframeUrl = buildBandcampEmbedUrl(resolved.type, resolved.id, isDark);
+        if (safeIframeUrl) {
+            setBandcampEmbedUrl(safeIframeUrl);
+            setIsPlaying(true);
+        } else {
+            window.open(preview.url, '_blank', 'noopener,noreferrer');
+        }
+    };
 
     if (isPending || !preview) {
         return (
@@ -112,7 +147,92 @@ const LinkPreviewCard: React.FC<LinkPreviewCardProps> = ({ preview, isSmall = fa
         );
     }
 
+    if (isBandcamp && !isPlaying) {
+        return (
+            <div
+                className="relative block border border-[#dce2ea] dark:border-dark-border rounded-[12px] overflow-hidden hover:bg-gray-50 dark:hover:bg-dark-surface/50 transition-colors bg-white dark:bg-dark-bg group max-w-full cursor-pointer mt-2 w-full"
+                onClick={(e) => { void handleBandcampPlay(e); }}
+            >
+                <div className="w-full relative aspect-[1.91/1] max-h-[260px] overflow-hidden bg-gray-100 dark:bg-dark-surface">
+                    {preview.image && !imageError ? (
+                        <img
+                            src={preview.image}
+                            alt={preview.title || t('nav.link_preview')}
+                            className={cn(
+                                "w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500",
+                                isImageLoading ? "opacity-0" : "opacity-100"
+                            )}
+                            onLoad={() => setIsImageLoading(false)}
+                            onError={() => {
+                                setImageError(true);
+                                setIsImageLoading(false);
+                            }}
+                        />
+                    ) : (
+                        <div className="w-full h-full bg-[#111822]" />
+                    )}
+                    <div className="absolute inset-0 bg-[#111822]/30 pointer-events-none" />
+                    <div className="absolute inset-0 flex items-center justify-center z-10">
+                        <button
+                            type="button"
+                            aria-label="Play Bandcamp audio"
+                            disabled={isBandcampLoading}
+                            className="relative flex items-center justify-center cursor-pointer outline-none group/play"
+                        >
+                            <div className="w-[53.33px] h-[53.33px] rounded-full bg-[#F9FAFB] opacity-80 shadow-[0_0_32px_rgba(0,0,0,0.5)] group-hover/play:opacity-95 transition-opacity" />
+                            {isBandcampLoading ? (
+                                <div className="absolute w-6 h-6 rounded-full border-2 border-[#111822] border-t-transparent animate-spin" />
+                            ) : (
+                                <svg fill="none" width="28" height="28" viewBox="0 0 24 24" className="absolute ml-0.5">
+                                    <path fill="#111822" stroke="none" strokeWidth="0" fillRule="evenodd" clipRule="evenodd" d="M6.514 2.143A1 1 0 0 0 5 3v18a1 1 0 0 0 1.514.858l15-9a1 1 0 0 0 0-1.716l-15-9Z" />
+                                </svg>
+                            )}
+                        </button>
+                    </div>
+                </div>
+                <div className="flex-1 pt-2 bg-white dark:bg-dark-bg border-t border-[#dce2ea] dark:border-dark-border">
+                    <div className="px-3 pb-1 flex flex-col gap-[3px]">
+                        <div className="font-semibold text-[15px] text-gray-900 dark:text-white leading-[20px] tracking-[0.25px] line-clamp-2">
+                            {preview.title || preview.url}
+                        </div>
+                        {preview.description && (
+                            <div className="text-[13.1px] text-[#405168] dark:text-gray-300 leading-[17px] tracking-[0.25px] line-clamp-2">
+                                {preview.description}
+                            </div>
+                        )}
+                    </div>
+                    <div className="px-3">
+                        <div className="w-full border-t border-[#dce2ea] dark:border-dark-border" />
+                        <div className="flex items-center gap-[5px] pt-[6px] pb-[8px]">
+                            <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#1DA0C3] flex-shrink-0" />
+                            <div className="text-[11.3px] text-[#405168] dark:text-[#8798B0] leading-[15px] tracking-[0.25px]">
+                                {preview.domain || new URL(preview.url).hostname}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
     if (embedUrl) {
+        if (isBandcamp) {
+            return (
+                <div
+                    className="mt-3 w-full rounded-[12px] overflow-hidden shadow-sm border border-[#dce2ea] dark:border-dark-border bg-white dark:bg-[#16181c]"
+                    onClick={e => e.stopPropagation()}
+                >
+                    <iframe
+                        src={embedUrl}
+                        title={preview.title || 'Bandcamp player'}
+                        className="w-full border-0"
+                        style={{ height: '120px' }}
+                        seamless
+                    />
+                </div>
+            );
+        }
+
         if (!isPlaying) {
             return (
                 <div

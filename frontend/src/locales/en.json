@@ -101,6 +101,7 @@
         "external_media": "External media",
         "external_media_title": "Customize external media",
         "external_media_info": "External media may allow websites to collect information about you and your device. No information is sent or requested until you press the \"play\" button.",
+        "bandcamp_play_error": "Could not load Bandcamp player. Opening link instead.",
         "my_interests": "My interests",
         "my_interests_desc": "The topics you choose help us bring you content you're interested in.",
         "my_interests_title": "Your interests",
